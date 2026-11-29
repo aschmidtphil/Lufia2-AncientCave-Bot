@@ -8,6 +8,13 @@
 
 > **Übergabehinweis:** Die Abschnitte 1–12 unten bewahren den Forschungsstand vom 07.11.2026 als historische Quelle. Bei Aussagen wie „aktuell“, „noch nicht programmiert“ oder „nächster Schritt“ dort gilt **der damalige Stand**. Der heutige technische Abgleich und die weitere Planung stehen in [RL_ARCHITEKTUR.md](RL_ARCHITEKTUR.md) und den verlinkten neueren Befunden. Frühere funktionierende Versionen als Referenz erhalten; Messung, US-Decomp-Hypothese und Strategieentwurf trennen.
 
+## Änderung vom 29.11.2026 (Nachtrag 59: „Kein Weg zur Treppe“ auf Etage 1 – Untersuchung und Rückfall)
+
+**DE-Befund (Lauf 29.11. 12:36, Episode 3):** Start bei (8,20) direkt neben der Treppe (8,21) (Layout `0815-0815`: Treppe = Startfeld im Kopf; 38 von 829 Etagen so). Nach 2 Truhen und 4 Kämpfen meldete die Wegsuche ab (7,44) keinen Weg mehr (3× `no_path_settle`, dann Stopp). Keine blockierten Schritte, keine gesperrten Kampfkanten im Protokoll.
+**Offline nachgestellt** (Etagenabzug vom Etagenanfang, echte `route()` des Bots): Weg von (7,44) 38 Schritte, von (26,40) 47, von (26,28) 35, von (26,16) 35 – die Karte ist durchgängig. Nutzer: In der Ahnenhöhle gibt es immer einen Weg und keine Einbahnstraßen. Ursache also ein Laufzeitzustand, der im Abzug fehlt (gemerkte Sperren, Gegnerabstand, live geänderte Karte oder Neu-Einlesen von Türen/Region) – offen.
+**Änderungen:** `route(...,{plain=true})` sucht nur nach Karte/Türen/Region, ohne gemerkte Kantensperren, Kampfkanten und Gegnerabstand; wird genutzt, wenn die normale Suche nichts findet (max. `NO_PATH_PLAIN_STEPS`=40 Schritte je Etage, `no_path_plain_route`). Jede erfolglose Suche schreibt `no_path_diag` (Knoten je Stufe, Kacheln, Türen, Gegner, Sperren, Kartenregion) ins Protokoll; beim ersten Fehlschlag je Etage werden Karte, Kopf und Figuren live gesichert (`…_floor_NN_nopath_*.bin`).
+**Offline:** 430 Tests OK. Sicherung: `local_audit/stand_vor_nopath_fix_20261129`.
+
 ## Änderung vom 29.11.2026 (Nachtrag 58: A halten nach dem Sieg, Gotteshand, Helfer vs. Champion, Meuchler)
 
 **Deutsche Emulatorbefunde (Lauf 29.11. 11:08, bis Etage 37):** Niederlage gegen 3× Meuchler (Art 179): Gegner zuerst am Zug (`first=0DE7`), Gruppenschaden 0,996, nur eine eigene Zornattacke. Meuchler galten nicht als tödlich (erwarteter Verlust unter der Schwelle) → keine Flucht, kein allout. Feldheilung im Lauf: Helfer (1D) 48×, Champion 13× (Folge der Champion-Mindestbedarf-Regel: kleine Wunden fielen auf Helfer zurück). Nutzer: Maxim trägt zwei verfluchte Items (Stand in Slot 4 gespeichert, Fluchheiler-Test offen).

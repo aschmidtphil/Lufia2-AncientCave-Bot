@@ -893,7 +893,10 @@ end
 -- Robuste Breitensuche: bei 8064 Zellen schnell, keine Heap-/Prioritaetsfehler.
 -- Passierbarkeit streng, erst im zweiten Versuch optional unbekannte 20-Spuren.
 -- Nur die erste Aktion der gefundenen Route wird ausgefuehrt; dann erneut planen.
-local function route(sx,sy,gx,gy)
+-- 29.11. opts.plain: nur Karte/Tueren/Region - ohne gemerkte Kantensperren, Kampfkanten und Gegnerabstand
+-- (Rueckfall, wenn die normale Suche nichts findet; Lauf 123604 Etage 1: offline 38 Schritte, im Spiel keiner).
+local function route(sx,sy,gx,gy,opts)
+    local plain=opts and opts.plain
     if not valid(sx,sy) or not valid(gx,gy) then
         return nil,'Koordinaten ungueltig'
     end
@@ -926,8 +929,8 @@ local function route(sx,sy,gx,gy)
             for _,dir in ipairs(DIRS) do
                 local nx,ny=p.x+dir.dx,p.y+dir.dy
                 if in_map_region(nx,ny) and edge_allowed(p.x,p.y,nx,ny,dir)
-                    and not edge_is_blocked(p.x,p.y,dir)
-                    and not state.danger_edges[edgekey(p.x,p.y,dir)] then
+                    and (plain or not edge_is_blocked(p.x,p.y,dir))
+                    and (plain or not state.danger_edges[edgekey(p.x,p.y,dir)]) then
                     local dest=basetile(tile(nx,ny))
                     local isgoal=(nx==gx and ny==gy)
                     local allowed=isgoal or is_door_lane(nx,ny)
@@ -937,7 +940,7 @@ local function route(sx,sy,gx,gy)
                         or (top_edge_10(nx,ny) and top_edge_step(p.x,p.y,nx,ny,dir))
                         or (allow_unknown20 and dest==0x20)
                     local nid=key(nx,ny)
-                    if allowed and not seen[nid] and (isgoal or not is_enemy_risk(nx,ny,enemies,enemy_safety,avoid_deadly)) then
+                    if allowed and not seen[nid] and (isgoal or plain or not is_enemy_risk(nx,ny,enemies,enemy_safety,avoid_deadly)) then
                         seen[nid]=true
                         came[nid]=p.id
                         stepdir[nid]=dir
@@ -1030,6 +1033,16 @@ local function route(sx,sy,gx,gy)
     local nrisky=explored.fallback0 or 0
     local n_enemy=#enemies
     local err,err2=nil,nil
+    do
+        local nb,ns,nd=0,0,0
+        for _ in pairs(state.blocked) do nb=nb+1 end
+        for _ in pairs(state.soft_blocked) do ns=ns+1 end
+        for _ in pairs(state.danger_edges) do nd=nd+1 end
+        local bd=state.bounds
+        record_event('no_path_diag',string.format('plain=%d;from=%d:%d;to=%d:%d;explored=%d/%d/%d;start=%02X;goal=%02X;doors=%d;enemies=%d;blocked=%d;soft=%d;danger=%d;bounds=%s',
+            plain and 1 or 0,sx,sy,gx,gy,explored[2] or 0,explored[1] or 0,explored[0] or 0,tile(sx,sy) or 0,tile(gx,gy) or 0,
+            state.doorcount or 0,n_enemy,nb,ns,nd,bd and string.format('%d-%d/%d-%d',bd.xmin,bd.xmax,bd.ymin,bd.ymax) or 'nil'))
+    end
     log(string.format('DIAGNOSE: Kein Pfad; strikt=%d, Fallback=%d, ohne Nachbarzone=%d, Risiko=%d Knoten, Starttile=%02X, Ziel=%02X, Tuerspuren=%d, Gegner=%d',
         nstrict,nrelaxed,nadj,nrisky,tile(sx,sy) or 0,tile(gx,gy) or 0,state.doorcount,n_enemy))
     for _,dir in ipairs(DIRS) do
@@ -2866,6 +2879,26 @@ while state.actions < CFG.MAX_ACTIONS
             clear_soft_blocks()
             x,y=pos();gx,gy=stairs()
             path,reason=route(x,y,gx,gy)
+        end
+        if not path then
+            -- 29.11.: einmal je Etage die live gelesene Karte sichern (offline nachstellbar).
+            if state.nopath_dump_floor~=state.floor then
+                state.nopath_dump_floor=state.floor
+                record_dump('nopath_field_grid',0x4000,8192)
+                record_dump('nopath_cave_header',0x1E6A0,256)
+                record_dump('nopath_actors',0x05F0,512)
+            end
+            -- 29.11. Rueckfall ohne gemerkte Sperren/Gegnerabstand (begrenzt je Etage).
+            if (state.plain_floor~=state.floor) then state.plain_floor=state.floor;state.plain_steps=0 end
+            if state.plain_steps<(CFG.NO_PATH_PLAIN_STEPS or 40) then
+                local pp=route(x,y,gx,gy,{plain=true})
+                if pp and #pp>0 then
+                    state.plain_steps=state.plain_steps+1
+                    record_event('no_path_plain_route',string.format('steps=%d;from=%d:%d;use=%d',#pp,x,y,state.plain_steps))
+                    log('Kein Pfad mit gemerkten Sperren; Weg nur nach Karte ('..#pp..' Schritte).')
+                    path,reason=pp,nil
+                end
+            end
         end
         if not path then
             local occupied=next(state.soft_blocked)~=nil
