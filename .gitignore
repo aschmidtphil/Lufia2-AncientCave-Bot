@@ -1,0 +1,51 @@
+# Lufia2-AncientCave-Bot – Freigabeliste (29.11.2026).
+# Der Arbeitsordner enthaelt private Daten (ROM-Pfade, Savestates, Rohlogs, RAM-Abzuege, Sicherungen).
+# Deshalb: alles sperren, dann nur gepruefte Code- und Dokumentationsordner freigeben.
+/*
+!/.gitignore
+!/README.md
+!/README.de.md
+!/LICENSE
+!/requirements.txt
+!/RL_Datensammlung_starten.bat
+!/Speicherstand_testen.bat
+!/docs/
+!/Lua Skripte/
+!/Python Skripte/
+!/training/
+!/tests/
+!/Projektübergabe/
+/Projektübergabe/*
+!/Projektübergabe/docs/
+
+# Innerhalb der freigegebenen Ordner: privates und altes Material sperren
+/Lua Skripte/*.zip
+/Lua Skripte/Lufia_Truhen_HP_Messlabor_v1/
+/Lua Skripte/neu 9.lua
+/Lua Skripte/make_snapshot*.lua
+/Lua Skripte/lufia_ram_lab_v1_1.lua
+/Lua Skripte/lufia_tuer_messlabor_v1.lua
+/Lua Skripte/lufia_treppen_sprinter_v1_7_2.lua
+/Python Skripte/*.ipynb
+/Python Skripte/Lufia_Treppen_Sprinter_v1_7_1_Recorder/
+
+# Niemals: ROM, Spielstaende, Emulatordaten, Rohdaten
+**/__pycache__/
+**/.ipynb_checkpoints/
+**/.venv/
+**/.env
+**/*.sfc
+**/*.smc
+**/*.srm
+**/*.sav
+**/*.SaveRAM
+**/*.state
+**/*.State
+**/*.State.*
+**/*.bk2
+**/*.bin
+**/*.zip
+**/*.7z
+**/*.jsonl
+**/Lufia_RAM_Lab/
+**/local_audit/

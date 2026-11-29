@@ -1,0 +1,323 @@
+{
+  "dataset": "lufia_chest_lab_20261107_171534",
+  "game": "Lufia II, German SNES ROM (user capture)",
+  "verification": "same floor 5 full WRAM snapshots; 2 chest opening controls; Maxim Potion healing 33/62 -> 62/62",
+  "read_only": true,
+  "chest_layout": {
+    "count": "7F:E734 u8",
+    "open_mask": "7F:E733 u8",
+    "x_base": "7F:E736 + i u8",
+    "y_base": "7F:E73E + i u8",
+    "reward_base": "7F:E746 + i*2 u16le",
+    "is_blue": "(reward & 0x4000) != 0 (confirmed blue sample; supported by decomp)",
+    "is_open": "(mask & (1 << i)) != 0 (confirmed for indexes 0 and 2)",
+    "max_chests": 8
+  },
+  "chests": [
+    {
+      "index": 0,
+      "x": 18,
+      "y": 27,
+      "item_word": "0x4108",
+      "item_id": "0x108",
+      "item_name": "Blitzschild / Bolt shield",
+      "blue": true,
+      "opened_snapshots": [
+        false,
+        true,
+        true,
+        true,
+        true
+      ],
+      "tile_snapshots": [
+        "0x03",
+        "0x03",
+        "0x03",
+        "0x00",
+        "0x00"
+      ]
+    },
+    {
+      "index": 1,
+      "x": 37,
+      "y": 22,
+      "item_word": "0x801D",
+      "item_id": "0x801D",
+      "item_name": "Rally (Zauber, EN)",
+      "blue": false,
+      "opened_snapshots": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "tile_snapshots": [
+        "0x03",
+        "0x03",
+        "0x03",
+        "0x00",
+        "0x00"
+      ]
+    },
+    {
+      "index": 2,
+      "x": 9,
+      "y": 43,
+      "item_word": "0x0143",
+      "item_id": "0x143",
+      "item_name": "Ohrschmuck / Ear jewel",
+      "blue": false,
+      "opened_snapshots": [
+        false,
+        false,
+        true,
+        true,
+        true
+      ],
+      "tile_snapshots": [
+        "0x03",
+        "0x03",
+        "0x03",
+        "0x6C",
+        "0x6C"
+      ]
+    },
+    {
+      "index": 3,
+      "x": 21,
+      "y": 51,
+      "item_word": "0x800E",
+      "item_id": "0x800E",
+      "item_name": "Drowsy (Zauber, EN)",
+      "blue": false,
+      "opened_snapshots": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "tile_snapshots": [
+        "0x03",
+        "0x03",
+        "0x03",
+        "0x00",
+        "0x00"
+      ]
+    },
+    {
+      "index": 4,
+      "x": 10,
+      "y": 61,
+      "item_word": "0x0041",
+      "item_id": "0x041",
+      "item_name": "Kukri (EN)",
+      "blue": false,
+      "opened_snapshots": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "tile_snapshots": [
+        "0x03",
+        "0x03",
+        "0x03",
+        "0x00",
+        "0x00"
+      ]
+    }
+  ],
+  "party": [
+    {
+      "name": "Maxim",
+      "current_address": "7E:0BBE",
+      "maximum_address": "7E:0BD2",
+      "current_by_snapshot": [
+        33,
+        33,
+        33,
+        33,
+        62
+      ],
+      "maximum_by_snapshot": [
+        62,
+        62,
+        62,
+        62,
+        62
+      ]
+    },
+    {
+      "name": "Selan",
+      "current_address": "7E:0C7C",
+      "maximum_address": "7E:0C90",
+      "current_by_snapshot": [
+        28,
+        28,
+        28,
+        28,
+        28
+      ],
+      "maximum_by_snapshot": [
+        45,
+        45,
+        45,
+        45,
+        45
+      ]
+    },
+    {
+      "name": "Artea",
+      "current_address": "7E:0DF8",
+      "maximum_address": "7E:0E0C",
+      "current_by_snapshot": [
+        32,
+        32,
+        32,
+        32,
+        32
+      ],
+      "maximum_by_snapshot": [
+        81,
+        81,
+        81,
+        81,
+        81
+      ]
+    },
+    {
+      "name": "Dekar",
+      "current_address": "7E:0F74",
+      "maximum_address": "7E:0F88",
+      "current_by_snapshot": [
+        38,
+        38,
+        38,
+        38,
+        38
+      ],
+      "maximum_by_snapshot": [
+        102,
+        102,
+        102,
+        102,
+        102
+      ]
+    }
+  ],
+  "inventory": {
+    "start": "7E:0A8D",
+    "slots": 96,
+    "slot_width_bytes": 2,
+    "id_mask": "0x01FF",
+    "quantity_shift": 9,
+    "verified_consumable_id": "0x002",
+    "snapshots": [
+      {
+        "snapshot": 1,
+        "items": [
+          {
+            "slot": 0,
+            "raw": "0x1402",
+            "id": "0x002",
+            "qty": 10
+          }
+        ]
+      },
+      {
+        "snapshot": 2,
+        "items": [
+          {
+            "slot": 0,
+            "raw": "0x1402",
+            "id": "0x002",
+            "qty": 10
+          },
+          {
+            "slot": 1,
+            "raw": "0x0308",
+            "id": "0x108",
+            "qty": 1
+          }
+        ]
+      },
+      {
+        "snapshot": 3,
+        "items": [
+          {
+            "slot": 0,
+            "raw": "0x1402",
+            "id": "0x002",
+            "qty": 10
+          },
+          {
+            "slot": 1,
+            "raw": "0x0308",
+            "id": "0x108",
+            "qty": 1
+          },
+          {
+            "slot": 2,
+            "raw": "0x0343",
+            "id": "0x143",
+            "qty": 1
+          }
+        ]
+      },
+      {
+        "snapshot": 4,
+        "items": [
+          {
+            "slot": 0,
+            "raw": "0x1402",
+            "id": "0x002",
+            "qty": 10
+          },
+          {
+            "slot": 1,
+            "raw": "0x0308",
+            "id": "0x108",
+            "qty": 1
+          },
+          {
+            "slot": 2,
+            "raw": "0x0343",
+            "id": "0x143",
+            "qty": 1
+          }
+        ]
+      },
+      {
+        "snapshot": 5,
+        "items": [
+          {
+            "slot": 0,
+            "raw": "0x1202",
+            "id": "0x002",
+            "qty": 9
+          },
+          {
+            "slot": 1,
+            "raw": "0x0308",
+            "id": "0x108",
+            "qty": 1
+          },
+          {
+            "slot": 2,
+            "raw": "0x0343",
+            "id": "0x143",
+            "qty": 1
+          }
+        ]
+      }
+    ]
+  },
+  "sources": [
+    "https://github.com/Cellenseres/Lufia2Decomp/blob/main/src/cave/wram.h",
+    "https://git.hollymcfarland.com/monorail/Archipelago/src/commit/445c9b22d6cfb9b8ff4e76b91995d08abf154ff5/worlds/lufia2ac/Items.py",
+    "https://gamefaqs.gamespot.com/boards/588451-lufia-ii-rise-of-the-sinistrals/45244637"
+  ]
+}

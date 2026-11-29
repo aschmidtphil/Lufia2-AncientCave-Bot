@@ -1,0 +1,7083 @@
+format = 1
+
+rom = "lufia2-usa"
+
+# Canonical catalog of named work-RAM locations.
+#
+# Addresses are canonical WRAM addresses in BB:AAAA form. The game reaches
+# the low 8 KiB ($7E:0000-$7E:1FFF) through the bank-$00 mirror: as a direct
+# page offset while D = 0, as an absolute address while DB is a system bank
+# ($00-$3F or $80-$BF), or as a long $00:xxxx address. Such locations are
+# recorded here at $7E, which is where the byte physically lives; code that
+# reaches them through the mirror keeps its own addressing mode.
+#
+# Fields:
+#   address  first byte, "7E:xxxx" or "7F:xxxx"
+#   name     lower_snake_case; unk_<bank><address> when the meaning is not
+#            established by verified source, research notes or a verifier
+#   width    bytes per element
+#   count    elements, for per-slot arrays (default 1)
+#   stride   bytes between elements (default width)
+#   owner    subsystem that owns the location
+#   notes    evidence and addressing remarks
+#   aliases  optional names another header uses for the same address
+#
+# src/system/wram.h is generated from this file by scripts/metadata_index.py:
+#   7E:0000-00FF  DP_<NAME>    8-bit direct-page offset (D = 0)
+#   7E:0100-1FFF  WRAM_<NAME>  16-bit offset, reached through the mirror
+#   other         WRAM_<NAME>  24-bit long address
+# Entries must not overlap. The script rejects a WRAM_/DP_ constant in any
+# other header that repeats a catalogued address, unless it is an alias.
+
+[[region]]
+name = "wram"
+start = "7E:0000"
+end = "7F:FFFF"
+kind = "work_ram"
+
+# Direct page, D = 0 in the field loop.
+
+[[location]]
+address = "7E:0042"
+name = "frame_counter"
+width = 1
+owner = "system"
+notes = "Frame counter; text opcode $37 waits until it reaches its argument, $38 counts it to 60 per second."
+
+[[location]]
+address = "7E:0046"
+name = "buttons_held"
+width = 2
+count = 2
+owner = "system"
+notes = "Joypad state as read from the pad: low byte $46 holds A, X, L, R in bits 7-4, high byte $47 holds B, Y, Select, Start, Up, Down, Left, Right in bits 7-0. Distinct from buttons_pressed at $4A; $83:867B takes buttons from $46 and $4A."
+
+[[location]]
+address = "7E:004A"
+name = "buttons_pressed"
+width = 2
+count = 2
+owner = "system"
+notes = "Pending joypad presses in the same bit layout ($4A low byte, $4B high byte); cleared bit by bit when a handler consumes them ($83:867B TRB)."
+
+[[location]]
+address = "7E:0067"
+name = "nmi_stub"
+width = 5
+owner = "system"
+notes = "Scene NMI stub JSL target; RTS. Boot writes its opcodes at $80:80E6/$80:80EC; the NMI dispatch at $80:8650 is gated by the target bank byte $6A. Battle setup clears $6A at $81:8644 and publishes bank $85 at $81:864D; exit clears it at $81:87A8."
+
+[[location]]
+address = "7E:0594"
+name = "nmi_scroll_registers"
+width = 2
+count = 8
+owner = "system"
+notes = "Scroll register pairs the NMI copies to $210D-$2114 ($80:87A7): low byte, then high byte of each write-twice register. 82:93F6 reuses bytes0596/0597 as an original display-text word; its phase-specific meaning remains unknown. Battle HDMA pattern builders read the word at +8 as their original base scroll."
+
+[[location]]
+address = "7E:0073"
+name = "nmi_upload_flags"
+width = 1
+owner = "system"
+notes = "Upload requests for the NMI handlers; bit 0 requests the CGRAM upload of $0320 (set by the field palette effects, cleared by the field NMI)."
+
+[[location]]
+address = "7E:008F"
+name = "probe_x"
+width = 2
+owner = "field"
+notes = "Tile column scratch: map-cell probes, event spawns at a tile ($80:D4E0, fine position at $83:E018) and the Ancient Cave generator's tile column."
+aliases = ["CAVE_DP_TILE_COLUMN"]
+
+[[location]]
+address = "7E:0091"
+name = "probe_y"
+width = 2
+owner = "field"
+notes = "Tile row scratch, paired with $8F: map-cell probes, event spawns and the Ancient Cave generator's tile row."
+aliases = ["CAVE_DP_TILE_ROW"]
+
+[[location]]
+address = "7E:00A7"
+name = "actor_slot"
+width = 1
+owner = "actor"
+notes = "Current slot index. $83:BB93 walks it from 0 to 39 (STZ $A7, INC); sampler evidence confirms the slot index, not a byte offset. $83:AB4F clears $A8, so a 16-bit LDX $A7 reads the same index. The event loop also passes its slot through $A7 to $83:AB4F."
+
+[[location]]
+address = "7E:00A9"
+name = "slot_word_offset"
+width = 2
+owner = "actor"
+notes = "$83:AB4F: 2 * $A7 for the word-per-slot arrays (fine positions)."
+
+[[location]]
+address = "7E:00AB"
+name = "slot_record_offset"
+width = 2
+owner = "actor"
+notes = "$83:AB4F: 3 * $A7 for the 24-bit per-slot records (script cursors, event slot pointers)."
+aliases = ["DP_EVENT_SLOT_RECORD"]
+
+# Low WRAM, reached through the bank-$00 mirror.
+
+[[location]]
+address = "7E:0320"
+name = "cgram_buffer"
+width = 2
+count = 256
+owner = "system"
+notes = "CGRAM shadow, one BGR555 word per color; the palette effects write colors here and set $73 bit 0 for the upload. The extent follows the 512-byte CGRAM. The preview controller writes color33 through the bank-relative shadow address0362. World scene BB8C darkens112 colors from0340 using966C,stages them at7FDC20..DCFF and copies them back withMVN."
+
+[[location]]
+address = "7E:0581"
+name = "fade_control"
+width = 1
+owner = "system"
+notes = "Fade request: bit 7 active, bits 0-5 the step added by $80:86C1; text opcode $76 waits on it."
+
+[[location]]
+address = "7E:0582"
+name = "fade_level"
+width = 1
+owner = "system"
+notes = "Fade level; while $0581 bit 7 is set, $80:86C1 adds its low six bits to this byte."
+
+[[location]]
+address = "7E:0583"
+name = "brightness"
+width = 1
+owner = "system"
+notes = "INIDISP shadow: $0F full brightness, $80 forced blank (text opcodes $3E/$3F, $81:8528)."
+
+[[location]]
+address = "7E:05B5"
+name = "field_flags"
+width = 1
+owner = "field"
+notes = "Field state bits; bit 1 marks an armed event, bit 5 and bit 7 are set by event opcodes $A2 and $86."
+
+[[location]]
+address = "7E:05B7"
+name = "field_requests"
+width = 1
+owner = "field"
+notes = "Field status requests; $83:8103 tests bits 1, 2 and 0 and hands off at the matching call. Whole8103 now executes the original request children;HP and MP requests clear only after the original object-kind search fails."
+
+[[location]]
+address = "7E:05D2"
+name = "unk_7E05D2"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot byte. $FF marks a free slot for the claim search $83:C108; $83:D508 compares it with $80 and $A4; $71..$73 exclude the second occupancy column in $83:FA3F."
+
+[[location]]
+address = "7E:05FA"
+name = "actor_id"
+width = 1
+count = 40
+owner = "actor"
+notes = "Map actor id per slot; $80:BF92 looks listed ids up here (a missing id tests entry 40)."
+
+[[location]]
+address = "7E:0622"
+name = "actor_state"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot state bits. Bit 2 skips the slot in $83:BB93 (hidden or free), bits 3-4 and bit 0 steer its children, bit 7 ends $83:C7F8 at its first gate and diverts $83:D508 to $83:D59A, bit 6 is cleared at $83:C829."
+
+[[location]]
+address = "7E:064A"
+name = "object_state"
+width = 1
+count = 32
+owner = "object"
+notes = "Per-object state; bit 7 marks an active object slot ($83:DF87 spawns into the first slot without it), bit 4 makes the object VM yield."
+
+[[location]]
+address = "7E:066A"
+name = "unk_7E066A"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot byte; $83:D508 toggles bit 0 when the walk counter reaches $20. Text7A writes it directly; text31 maps a facing operand through80:A7B6 and updates this byte together with0692 when changed."
+
+[[location]]
+address = "7E:06BA"
+name = "actor_tile_x"
+width = 1
+count = 40
+owner = "actor"
+notes = "Tile column per slot; $83:A746 derives the fine x position from it."
+
+[[location]]
+address = "7E:06E2"
+name = "actor_tile_y"
+width = 1
+count = 40
+owner = "actor"
+notes = "Tile row per slot; $83:A746 derives the fine y position from it."
+
+[[location]]
+address = "7E:0736"
+name = "actor_flags"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot flags. Bit 5 marks an actor hidden by event opcode $60; $83:D508 tests bit 7, bits 1 and 6 ($42) and bit 2, and reaches it both DB-relative and as $00:0736."
+
+[[location]]
+address = "7E:077E"
+name = "event_flags"
+width = 1
+owner = "event"
+notes = "Event flag bit array: flag n is bit $80:BE45[n & 7] of $077E + n / 8."
+
+[[location]]
+address = "7E:099B"
+name = "text_state"
+width = 1
+owner = "text"
+notes = "Text engine state; bit 7 runs the text step $80:9CB8, bit 0 selects text or script mode, bits 1/3 wait for input."
+
+[[location]]
+address = "7E:09A1"
+name = "follow_slots"
+width = 1
+count = 5
+owner = "actor"
+notes = "Party follow slots; text opcode $3C frees them, $83:BB93 clears bit 7 of the first unless it is $FF."
+
+[[location]]
+address = "7E:09A7"
+name = "window_mode"
+width = 1
+owner = "field"
+notes = "Window mode set by text opcode $69; bit 0 gates the actor front-ends $83:C7F8 and $83:D508, bit 1 the field menu request $83:83A0."
+
+[[location]]
+address = "7E:09AA"
+name = "field_transition_flags"
+width = 1
+owner = "field"
+notes = "Field transition flags; bit 0 drives mosaic."
+
+
+[[location]]
+address = "7E:0A13"
+name = "battle_script_context"
+width = 1
+owner = "battle"
+notes = "Battle script context marker; $FF during setup and loop."
+
+
+[[location]]
+address = "7E:0A8A"
+name = "gold"
+width = 3
+owner = "party"
+notes = "Gold, capped at 9,999,999 by text opcodes $22/$26."
+
+[[location]]
+address = "7E:11E1"
+name = "battle_background_id"
+width = 1
+owner = "battle"
+notes = "Battle background ID; $18 selects a blank background."
+
+
+[[location]]
+address = "7E:11E7"
+name = "battle_control_flags"
+width = 1
+owner = "battle"
+notes = "Battle control flags; bits 0-1 route handlers, bit 7 exits."
+
+
+[[location]]
+address = "7E:1261"
+name = "screen_effects"
+width = 1
+owner = "field"
+notes = "Screen effect bits; text opcode $57 waits while an effect runs."
+
+[[location]]
+address = "7E:1262"
+name = "palette_fade"
+width = 2
+owner = "field"
+notes = "Palette fade stopped by text $C5; battle status message copies a two-byte header here."
+
+[[location]]
+address = "7E:1264"
+name = "battle_wait_counter"
+width = 2
+owner = "battle"
+notes = "Battle wait counter; display setup seeds 30."
+
+
+[[location]]
+address = "7E:1269"
+name = "text_wait_actor"
+width = 1
+owner = "text"
+notes = "Actor the text engine waits for (opcode $33), set to $FF when the wait ends. $83:C7F8 tests its sign. Battle messages reuse this address as a 37-byte name buffer. 85E02D uses its first32 bytes as enemy-column occupancy and free-run workspace."
+
+[[location]]
+address = "7E:1291"
+name = "unk_7E1291"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot byte; its low three bits send $83:C7F8 into the $83:C808 countdown, and the text engine reads the speaker's entry for the typing sound. World map reuses offset 14 as its 32-word slot table base; flag words are at +40 and initialized words at +80. Battle HDMA command dispatch aliases bytes +10..+12 as its indirect long target."
+
+
+
+[[location]]
+address = "7E:17AA"
+name = "animation_mask"
+width = 1
+owner = "field"
+notes = "Animation mask tested by the field idle check $83:80CD."
+
+[[location]]
+address = "7E:17AC"
+name = "sound_command"
+width = 1
+owner = "system"
+notes = "Sound command stored by $84:8766 unless $05B6 bit 1 is set; the field loop clears it."
+
+# Bank $7F.
+
+[[location]]
+address = "7F:D0A1"
+name = "field_control_flags"
+width = 1
+owner = "field"
+notes = "Field control bits. $83:BB93 lets only the leader run $83:C7F8 while $2C is set; bit 2 records blocked steps, bit 6 gates $83:CA68."
+
+[[location]]
+address = "7F:D0F2"
+name = "field_mosaic_state"
+width = 1
+owner = "field"
+notes = "Field mosaic state; Battle transition seeds $01."
+
+[[location]]
+address = "7F:D0F3"
+name = "field_mosaic_accumulator"
+width = 1
+owner = "field"
+notes = "Field mosaic accumulator; Battle transition seeds $80."
+
+
+[[location]]
+address = "7F:D0FE"
+name = "unk_7FD0FE"
+width = 1
+owner = "field"
+notes = "While nonzero, $83:BB93 stores 1 and 3 into $7F:E216 around the slot loop; $83:D508 tests it for slot 0."
+
+[[location]]
+address = "7F:DDAE"
+name = "actor_fine_x"
+width = 2
+count = 40
+owner = "actor"
+notes = "1/16-tile x position per slot, indexed by 2 * slot ($A9); $83:A746 sets it from the tile column. $83:D585 toggles bit 0."
+
+[[location]]
+address = "7F:DE3E"
+name = "actor_fine_y"
+width = 2
+count = 40
+owner = "actor"
+notes = "1/16-tile y position per slot, indexed by 2 * slot; $83:A746 sets it from the tile row. Scene circle helper86:C4A8 reuses7F:DE00..DEFF for its extent table;this is an alias,not independent storage."
+
+[[location]]
+address = "7F:DEEE"
+name = "object_script"
+width = 3
+count = 32
+owner = "object"
+notes = "24-bit object script cursor, indexed by 3 * slot; $83:DFFD seeds it from table $91:8EC7. Scene circle helper86:C4A8 reuses7F:DE00..DEFF for its extent table;this is an alias,not independent storage."
+
+[[location]]
+address = "7F:E216"
+name = "unk_7FE216"
+width = 1
+owner = "field"
+notes = "$83:BB93 stores 1 before and 3 after the slot loop while $7F:D0FE is nonzero. The Ancient Cave generator uses $7F:E216 onward as its object size table (CAVE_OBJECT_SIZES, DB-relative)."
+
+[[location]]
+address = "7F:E316"
+name = "unk_7FE316"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot flags; $83:D508 toggles bit7 when its countdown reloads, and several action starts set it. TextB6 writes the byte after raw actor-ID lookup; textB0 clears bit7."
+
+[[location]]
+address = "7F:E35E"
+name = "actor_secondary_timer"
+width = 1
+count = 40
+owner = "actor"
+notes = "$83:D508 countdown: low nibble counts down, the high nibble reloads it. TextAF stores a byte and sets0736bit7; textB0 clears0736bit7 andE316bit7."
+
+[[location]]
+address = "7F:E3C6"
+name = "actor_primary_timer"
+width = 1
+count = 40
+owner = "actor"
+notes = "$83:C7F8 per-slot timer at $83:C82E; a nonzero value is decremented and the slot dispatches when it reaches zero."
+
+[[location]]
+address = "7F:E3EE"
+name = "actor_secondary_script"
+width = 3
+count = 40
+owner = "actor"
+notes = "24-bit secondary script cursor, indexed by 3 * slot; $83:D59A dispatches from it."
+
+[[location]]
+address = "7F:E48E"
+name = "actor_walk_counter"
+width = 1
+count = 40
+owner = "actor"
+notes = "$83:D508 walk counter; at $20 it resets and toggles bit 0 of $7E:066A. Bit 7 is a wait flag for secondary handlers."
+
+[[location]]
+address = "7F:E506"
+name = "actor_primary_script"
+width = 3
+count = 40
+owner = "actor"
+notes = "24-bit primary script cursor, indexed by 3 * slot; $83:C83C dispatches from it."
+
+[[location]]
+address = "7E:0A64"
+name = "battle_party_records"
+width = 2
+count = 4
+owner = "battle"
+notes = "$85:9275 and $81:D4E0 read four party record pointers."
+
+[[location]]
+address = "7E:0A6C"
+name = "battle_capsule_record"
+width = 2
+owner = "battle"
+notes = "$81:C294 reads the capsule battle record pointer."
+
+[[location]]
+address = "7E:0A6E"
+name = "battle_enemy_records"
+width = 2
+count = 6
+owner = "battle"
+notes = "$81:C254 reads six enemy record pointers."
+
+[[location]]
+address = "7E:1479"
+name = "battle_status_icon_records"
+width = 4
+count = 5
+owner = "battle"
+notes = "$85:91A1 and $85:8850 use active marker, status byte and word timer; four-byte stride."
+
+[[location]]
+address = "7E:148D"
+name = "battle_icon_status_mask"
+width = 1
+owner = "battle"
+notes = "$85:8850 stages status bits masked by $3B."
+
+[[location]]
+address = "7E:148E"
+name = "battle_icon_period"
+width = 1
+owner = "battle"
+notes = "$85:8850 loads the timer threshold from $97:CA5E."
+
+[[location]]
+address = "7E:148F"
+name = "battle_icon_state"
+width = 2
+owner = "battle"
+notes = "$85:8850 temporary status-icon state: low-byte timer, high-byte cycle index; staged and incremented as a word."
+
+[[location]]
+address = "7E:1491"
+name = "battle_icon_sprite_offset"
+width = 2
+owner = "battle"
+notes = "$85:8850 advances this offset by the thirteen-byte sprite-record stride."
+
+[[location]]
+address = "7E:153C"
+name = "battle_party_count"
+width = 1
+owner = "battle"
+notes = "Menu scroll transfers8F5E/9009 read this position as a word, including adjacent153D, in tilemap-address calculations; neither byte is discarded. $85:9275 terminates the party turn scan with this count, 1..4. In menu phase,8D47 writes the seventh zero-high parameter word across153C..153D;the battle allocation is reused."
+
+[[location]]
+address = "7E:153D"
+name = "battle_party_ids"
+width = 1
+count = 4
+owner = "battle"
+notes = "Shop phase reuses1540 (offset3) as list flags: DA5C selects window30 for bit20, window40 for bit04 alone, otherwise window20. $81:D9E1 and $81:D12F map battle party slots to character ids. In menu phase,9C10 writes153F as a secondary list limit;the allocation is reused,not duplicated. In menu phase,8D47 zeros153D as the high byte of153C and sets153F from the eighth list parameter;no overlapping allocation is added. In82:ABB1,153E (offset1) selects item-record flag01 when equal2,otherwise flag40."
+
+[[location]]
+address = "7E:15D7"
+name = "battle_cursor_enabled"
+width = 1
+owner = "battle"
+notes = "$81:D4E0 and $81:D19A publish cursor visibility; $81:B5C4 gates the group."
+
+[[location]]
+address = "7E:15D8"
+name = "battle_cursor_source"
+width = 2
+owner = "battle"
+notes = "$81:B5C4 reads the cursor sprite source pointer. During field recovery,the15D9 high byte is the first object zoom-rate slot;later zoom-rate slots reuse battle allocations."
+
+[[location]]
+address = "7E:15DA"
+name = "battle_cursor_count"
+width = 1
+owner = "battle"
+notes = "$81:D4E0 and $81:D19A publish the number of cursor sprites."
+
+[[location]]
+address = "7E:15F3"
+name = "battle_result_window"
+width = 11
+owner = "battle"
+notes = "$81:DD7F stages x/y, width/height, column/row, base/write pointers and tile attributes through $15FD."
+
+[[location]]
+address = "7E:1605"
+name = "battle_experience_reward"
+width = 3
+owner = "battle"
+notes = "$81:C600 accumulates experience; $81:D9E1 scales and distributes it."
+
+[[location]]
+address = "7E:1608"
+name = "battle_gold_reward"
+width = 3
+owner = "battle"
+notes = "$81:C600 accumulates gold; $81:D9E1 scales and adds it to party gold."
+
+[[location]]
+address = "7E:160B"
+name = "battle_item_reward"
+width = 2
+owner = "battle"
+notes = "$81:D9E1 passes a nonzero item reward to $81:F085."
+
+[[location]]
+address = "7E:1B7F"
+name = "battle_staged_action"
+width = 10
+owner = "battle"
+notes = "$85:92CE publishes actor mask, target mask, action type and parameter; $85:92FF queues the priority at +8."
+
+[[location]]
+address = "7E:1B8C"
+name = "battle_turn_queue"
+width = 3
+count = 12
+owner = "battle"
+notes = "$85:9337 inserts actor-mask/word-priority entries in descending order, shifting through offset $21."
+
+[[location]]
+address = "7E:1BB0"
+name = "battle_party_targets"
+width = 4
+count = 5
+owner = "battle"
+notes = "$81:D4E0 builds coordinate word, unavailable byte and selected byte for four members plus capsule."
+
+[[location]]
+address = "7E:1BC8"
+name = "battle_enemy_targets"
+width = 4
+count = 6
+owner = "battle"
+notes = "$81:D4E0 builds coordinate word, unavailable byte and selected byte for six enemies."
+
+[[location]]
+address = "7E:1BE8"
+name = "battle_party_slot"
+width = 2
+owner = "battle"
+notes = "$85:9275 and $81:C739 stage the current party-slot index with a bank-zero word store."
+
+[[location]]
+address = "7E:1201"
+name = "world_map_view_angle"
+width = 1
+owner = "world"
+notes = "World map view angle, 256 steps to a turn; $86:A894 derives the sine and cosine terms of the ground plane from it."
+
+[[location]]
+address = "7E:121E"
+name = "field_layer_scroll_x"
+width = 2
+count = 4
+owner = "field"
+notes = "$8E:BD77 and $80:F47A keep four pixel scroll coordinates, indexed by layer*2. World scene reuse:1224 is the script pointer used by86:C1D2/C246."
+
+[[location]]
+address = "7E:1226"
+name = "field_layer_scroll_y"
+width = 2
+count = 4
+owner = "field"
+notes = "$8E:BD77 and $80:F47A keep four pixel scroll coordinates, indexed by layer*2. World scene reuse:1226 is the 16-bit frame counter tested by86:C246 and incremented by86:C1D2."
+
+[[location]]
+address = "7E:122E"
+name = "field_streamed_row_source"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F5DB stages the row buffer address that the NMI upload at $80:A0E1 copies; zero VRAM word means nothing pending. Indexed by layer*2. In battle123C/123D are W12SEL/W34SEL shadows. Effect opcode21 writes123C plus its byte operand; battle NMI85:8E25 uploads these selectors. World scene reuse:122E is the default script pointer;1230 is the update-flags byte tested by86:C1D2 (bits01/02/04/08/10). AEB1 sets1D andAF3A-family sets1B."
+
+[[location]]
+address = "7E:1236"
+name = "field_streamed_column_source"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F4FD and $80:F518 stage the column buffer address that the NMI upload at $80:A0E1 copies. Indexed by layer*2. In battle123C/123D hold W12SEL/W34SEL shadows; effect opcode21 writes123C plus its byte operand, uploaded by85:8E25."
+
+[[location]]
+address = "7E:123E"
+name = "field_streamed_row_vram"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F5DB queues the VRAM word address of a streamed row for the NMI upload at $80:A0E1; zero means nothing pending. Indexed by layer*2. In battle this area holds PPU window shadows:123E WOBJSEL,1241 WH2,1242 WH3. Effect opcode5F sets the second window limits and WOBJSEL. World mode reuses byte1242 as the paired-object phase: A2E7 selects zero/up1/downFF; A338 restores it after DEC/INC for object19/20 animations. World scene C2B3 reuses123E as actor-group vertical spacing,including incoming SBC carry."
+
+[[location]]
+address = "7E:1246"
+name = "field_streamed_column_vram"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F4FD and $80:F518 queue the VRAM word address of a streamed column for the NMI upload at $80:A0E1; zero means nothing pending. Indexed by layer*2."
+
+[[location]]
+address = "7F:D008"
+name = "field_layer_cell_base"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F734 adds this bank-$7F cell-data offset after wrapped row/column indexing."
+
+[[location]]
+address = "7F:D010"
+name = "field_layer_width"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F734 wraps cell X by this word; hardware division consumes its low byte."
+
+[[location]]
+address = "7F:D018"
+name = "field_layer_height"
+width = 2
+count = 4
+owner = "field"
+notes = "$80:F734 wraps cell Y by this word; hardware division consumes its low byte."
+
+[[location]]
+address = "7F:D03C"
+name = "field_metatile_base"
+width = 2
+count = 1
+owner = "field"
+notes = "$80:F734 selects this bank-$7F four-word metatile catalog for layers 0 and 1."
+
+[[location]]
+address = "7F:D03E"
+name = "field_metatile_attribute_base"
+width = 2
+count = 1
+owner = "field"
+notes = "$83:8C8A reads the bank-$7F byte catalog indexed by the low ten metatile bits."
+
+[[location]]
+address = "7F:D040"
+name = "field_alternate_metatile_base"
+width = 2
+count = 1
+owner = "field"
+notes = "$80:F734 selects this bank-$7F four-word metatile catalog for layers 2 and 3."
+
+[[location]]
+address = "7E:05AC"
+name = "field_map_id"
+width = 2
+count = 1
+owner = "field"
+notes = "Map identifier used by $83:B5D3 and $80:E844 to select ROM tables."
+
+[[location]]
+address = "7F:D194"
+name = "field_event_base"
+aliases = ["EVENT_SCRIPT_BASE"]
+width = 2
+count = 1
+owner = "field"
+notes = "$80:E844 publishes the map event-script base; $80:E78D adds list offsets."
+
+[[location]]
+address = "7F:D196"
+name = "field_event_base_bank"
+aliases = ["EVENT_SCRIPT_BASE_BANK"]
+width = 1
+count = 1
+owner = "field"
+notes = "$80:E844 publishes the event base bank; FF means no event script."
+
+[[location]]
+address = "7F:D2A6"
+name = "field_map_record_byte7"
+width = 1
+count = 224
+owner = "field"
+notes = "$83:B635 publishes byte 7 of each ten-byte header record, indexed by its ID."
+
+[[location]]
+address = "7F:D386"
+name = "field_map_record_byte8"
+width = 1
+count = 224
+owner = "field"
+notes = "$83:B635 publishes byte 8 of each ten-byte header record, indexed by its ID. World scene C582 reuses7FD400..DBFF of the field/actor pool for four window streams;no overlapping new metadata span."
+
+[[location]]
+address = "7F:D466"
+name = "field_event_call_records"
+aliases = ["EVENT_CALL_FRAMES"]
+width = 4
+count = 32
+owner = "field"
+notes = "$80:E844 clears 32 four-byte event call records before map event startup."
+
+[[location]]
+address = "7F:E6A5"
+name = "cave_map_header_pointer"
+width = 2
+count = 1
+owner = "field"
+notes = "$83:B5D3 selects this header source when 05B6 bit 0 is set."
+
+[[location]]
+address = "7F:E6A7"
+name = "cave_map_header_bank"
+width = 1
+count = 1
+owner = "field"
+notes = "Bank paired with E6A5 for the RAM MVN source and direct-long header read."
+
+[[location]]
+address = "7F:E731"
+name = "cave_header_room_point_count"
+width = 1
+count = 1
+owner = "field"
+notes = "$8E:B847 bounds the room-point records read from E6B1 and E6D1."
+
+[[location]]
+address = "7F:E734"
+name = "cave_header_object_count"
+width = 1
+count = 1
+owner = "field"
+notes = "$8E:B847 bounds generated four-byte object records at F800."
+
+[[location]]
+address = "7F:D046"
+name = "field_pending_object_x"
+width = 1
+count = 1
+owner = "field"
+notes = "$83:F422 publishes the destination X from DP8F."
+
+[[location]]
+address = "7F:D047"
+name = "field_pending_object_y"
+width = 1
+count = 1
+owner = "field"
+notes = "$83:F422 publishes DP91 minus object height plus one, wrapping as an A8 byte."
+
+[[location]]
+address = "7F:D04D"
+name = "field_object_height"
+width = 1
+count = 1
+owner = "field"
+notes = "$83:F422 adjusts the origin by this height; $83:F7F8 selects a vertical offset for height 2."
+
+[[location]]
+address = "7F:D05F"
+name = "field_object_flags"
+width = 1
+count = 1
+owner = "field"
+notes = "$83:8B40 copies object-record byte 1 here; $83:F611 tests bit 1 for the tile layer."
+
+[[location]]
+address = "7F:D0A2"
+name = "field_claimed_actor_ids"
+width = 1
+count = 2
+owner = "field"
+notes = "$83:F7D4 releases both claimed actor IDs by storing FF."
+
+[[location]]
+address = "7F:D0A4"
+name = "field_object_palette_pointer"
+width = 2
+count = 1
+owner = "field"
+notes = "$83:F6CA selects the palette address; $83:F731 copies 32 bytes from bank 00 to 0500."
+
+[[location]]
+address = "7F:DC8C"
+name = "actor_display_offset_x"
+width = 2
+count = 40
+owner = "field"
+notes = "$83:F6B0 and $83:F5EA clear the actor display-offset word through DPA9. World scene BB8C temporarily overlaps this field with palette work7FDC20..DCFF;not a separate allocation."
+
+[[location]]
+address = "7F:DD1C"
+name = "actor_display_offset_y"
+width = 2
+count = 40
+owner = "field"
+notes = "$83:F6B0 and $83:F5EA publish the object vertical-offset word through DPA9."
+
+[[location]]
+address = "7F:D04A"
+name = "field_object_source_x"
+width = 1
+count = 1
+owner = "field"
+notes = "Object record byte 2, copied by 83:8B40."
+
+[[location]]
+address = "7F:D04B"
+name = "field_object_source_y"
+width = 1
+count = 1
+owner = "field"
+notes = "Object record byte 3, copied by 83:8B40."
+
+[[location]]
+address = "7F:D04C"
+name = "field_object_width"
+width = 1
+count = 1
+owner = "field"
+notes = "Object record byte 4, paired with height in 83:8B40."
+
+[[location]]
+address = "7F:D0F4"
+name = "field_claimed_object_record"
+width = 1
+count = 1
+owner = "field"
+notes = "83:F620 stores pending object ID minus 10 hex."
+
+[[location]]
+address = "7F:D5DC"
+name = "field_pending_object_tiles"
+width = 4
+count = 48
+owner = "field"
+notes = "Saved map tile words for the 48 pending object records."
+
+[[location]]
+address = "7F:D69C"
+name = "field_pending_record_x"
+width = 1
+count = 48
+owner = "field"
+notes = "83:F620 releases the pending object X by storing FF."
+
+[[location]]
+address = "7F:D6CC"
+name = "field_pending_record_y"
+width = 1
+count = 48
+owner = "field"
+notes = "83:F620 releases the pending object Y by storing FF."
+
+[[location]]
+address = "7F:D6FC"
+name = "field_pending_object_record"
+width = 1
+count = 48
+owner = "field"
+notes = "Pending map object record IDs; 83:F620 subtracts 10 hex."
+
+[[location]]
+address = "7F:E5A6"
+name = "actor_claimed_object_record"
+width = 1
+count = 40
+owner = "field"
+notes = "Map object record ID held by each actor. Text8C stores its second binding operand here after locating the actor."
+
+[[location]]
+address = "7F:E5CE"
+name = "actor_claimed_pending_object"
+width = 1
+count = 40
+owner = "field"
+notes = "Pending object slot held by each actor. Text8C stores its first binding operand here."
+
+[[location]]
+address = "7E:0692"
+name = "actor_facing"
+width = 1
+count = 40
+owner = "actor"
+notes = "Facing 0-7 per slot; primary opcode $3C turns it by two and $3D compares it with the leader's through the facing helper."
+aliases = ["WRAM_EVENT_MAP_0692"]
+
+[[location]]
+address = "7E:070A"
+name = "unk_7E070A"
+width = 1
+count = 40
+owner = "actor"
+notes = "Primary script selector consumed by83:D416. Text32 stores it before restarting one actor; text78 temporarily selects09 for slots5..39, rebuilds their script pointers and restores each selector. Also receives09 when primary0F restarts while the window mode is open."
+
+[[location]]
+address = "7E:09A6"
+name = "unk_7E09A6"
+width = 1
+count = 1
+owner = "actor"
+notes = "Single byte after the follow slots; bit 0 is tested by the actor reset and the conditional action, primary opcode $19. Text opcode A7 sets bit0 for a zero operand and clears it otherwise."
+
+[[location]]
+address = "7F:DB4C"
+name = "actor_scratch_a"
+width = 2
+count = 40
+owner = "actor"
+notes = "Word per slot (index 2 * slot). Primary opcode $44 stores the actor it found, the secondary loop opcodes keep their repeat count, and the fine position copy uses it."
+
+[[location]]
+address = "7F:DB9C"
+name = "actor_scratch_b"
+width = 2
+count = 40
+owner = "actor"
+notes = "Word per slot (index 2 * slot). Primary opcode $42 records the probe position here and the secondary loop opcodes keep the loop start."
+
+[[location]]
+address = "7F:E466"
+name = "unk_7FE466"
+width = 1
+count = 40
+owner = "actor"
+notes = "Secondary script id; primary opcode $08 stores operand + $18 before it installs the secondary script."
+
+[[location]]
+address = "7F:E4DE"
+name = "unk_7FE4DE"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot byte: primary opcode $0C stores its operand and the resets store $08 or $04."
+
+[[location]]
+address = "7F:E57E"
+name = "unk_7FE57E"
+width = 1
+count = 40
+owner = "actor"
+notes = "Per-slot script mask: primary opcodes $23 and $24 OR and AND the operand into it, $21 jumps unless it matches."
+
+[[location]]
+address = "7F:E5F6"
+name = "actor_box_min_x"
+width = 1
+count = 40
+owner = "actor"
+notes = "Lower tile column of the movement box; $83:CEA8 limits the wander walk to it and opcodes $41 and $46 test against it."
+
+[[location]]
+address = "7F:E61E"
+name = "actor_box_min_y"
+width = 1
+count = 40
+owner = "actor"
+notes = "Lower tile row of the movement box."
+
+[[location]]
+address = "7F:E646"
+name = "actor_box_max_x"
+width = 1
+count = 40
+owner = "actor"
+notes = "Upper tile column of the movement box (exclusive)."
+
+[[location]]
+address = "7F:E66E"
+name = "actor_box_max_y"
+width = 1
+count = 40
+owner = "actor"
+notes = "Upper tile row of the movement box (exclusive)."
+
+[[location]]
+address = "7E:1724"
+name = "blocked_event_object"
+width = 2
+count = 1
+owner = "actor"
+notes = "Word offset of the object slot that reacts when the player bumps a blocked tile: object opcode $1D stores it and $83:CA68 gives that slot a script and wakes it through $7F:DFAE."
+
+[[location]]
+address = "7E:09A8"
+name = "unk_7E09A8"
+width = 1
+count = 1
+owner = "actor"
+notes = "Cleared at the start of the object update ($83:E03E); objects flagged $40 test their inverted state against it while the window is open."
+
+[[location]]
+address = "7E:4000"
+name = "field_map_attributes"
+width = 1
+count = 1
+owner = "field"
+notes = "Base of the byte-per-cell attribute grid; extent follows the active map. Battle HDMA pattern builders alias this base as their sixteen/thirty-two-word upload table. Transition-HDMA patterns also alias this base as a 224-word upload table. F173 copies the table color template here,including its terminating zero word;F12F configures HDMA channel4 for these bytes."
+
+[[location]]
+address = "7F:D020"
+name = "field_layer_section_word"
+width = 2
+count = 4
+owner = "field"
+notes = "Map section header word, copied by 80:EBAA. Its low byte gates redraw and raw object tile copying; its high-byte nibbles control horizontal and vertical coordinate scaling in 83:8D42 via 83:8DDA/8E01. Text opcode CA writes a byte-indexed word at this base; the index is not doubled."
+
+[[location]]
+address = "7F:D4F8"
+name = "field_column_upload_count_bytes"
+width = 2
+count = 1
+owner = "field"
+notes = "F933 advances this word by two; 83:A1A2 consumes queued word records backwards and clears the count."
+
+[[location]]
+address = "7F:D4FA"
+name = "field_column_upload_source"
+width = 2
+count = 16
+owner = "field"
+notes = "Queued bank-7E DMA source addresses; 83:A1A2 loads them into channel 6 A1T."
+
+[[location]]
+address = "7F:D51A"
+name = "field_column_upload_destination"
+width = 2
+count = 16
+owner = "field"
+notes = "Queued VRAM word addresses; 83:A1A2 publishes each to VMADDL."
+
+[[location]]
+address = "7F:D53A"
+name = "field_column_upload_rows"
+width = 2
+count = 16
+owner = "field"
+notes = "Queued vertical upload counts; 83:A1A2 repeats 128-byte transfers, advancing the source by 128 and VRAM by 64."
+
+[[location]]
+address = "7E:0A7A"
+name = "menu_party_member_count"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:A318 compares this byte against the party scan index; zero wraps through all 256 byte indices."
+
+[[location]]
+address = "7E:0A80"
+name = "menu_party_character_offset"
+width = 2
+count = 4
+owner = "menu"
+notes = "82:A318 indexes these character-record offsets by twice the party slot and publishes the selected word in DP2A."
+
+[[location]]
+address = "7E:0B4D"
+name = "play_time_hours"
+width = 1
+count = 1
+owner = "system"
+notes = "Byte hour counter incremented without saturation by80:8638; saved hour byte; cave time add saturates atFF."
+
+[[location]]
+address = "7E:0B4E"
+name = "play_time_minutes"
+width = 1
+count = 1
+owner = "system"
+notes = "Main NMI minute counter cascades into hours at60."
+
+[[location]]
+address = "7E:0B4F"
+name = "play_time_seconds"
+width = 1
+count = 1
+owner = "system"
+notes = "Main NMI second counter cascades into minutes at60."
+
+[[location]]
+address = "7E:0B50"
+name = "play_time_frames"
+width = 1
+count = 1
+owner = "system"
+notes = "Main NMI frame counter cascades at60; bit7 skips the entire play-time tick."
+
+[[location]]
+address = "7E:05B6"
+name = "field_map_flags"
+width = 1
+owner = "field"
+notes = "Bit 0 selects the generated cave header in $83:B5D3 and skips regular resource installation in $83:B53B. Bit 1 inhibits the sound command store in $84:8766. Text opcode AE sets bit1 unless its operand is FF."
+
+[[location]]
+address = "7E:3800"
+name = "save_file_buffer"
+width = 1
+count = 2048
+owner = "system"
+notes = "Plain save slot packed by 8E:BA0D and 85:C954, encrypted by 80:9184 and decrypted by 80:914B. Also the layer-3 32x32 tilemap ring (3800-3FFF) selected by ROM 83:8FF0 and written by 83:8E85. 81:F481 also uses 3800-38BD as a temporary member record for derived totals; 3886-3893 receives the member modifier bytes. Battle effect opcode5B copies the2048-byte map at2000 here, and81:8B75 queues this buffer for VRAM. 84:9B3E reuses this address for preview label tiles."
+
+[[location]]
+address = "7E:0521"
+name = "random_table"
+width = 1
+count = 55
+owner = "system"
+notes = "55-byte random state, seeded by 80:82E7 and refilled by 80:832D with XOR lags 24/31. Seeding first stores the initial seed in its last byte (0557)."
+
+[[location]]
+address = "7E:0558"
+name = "random_seed_work"
+width = 1
+count = 1
+owner = "system"
+notes = "80:82E7 subtracts DP scratch from this byte; save cryptography initializes it from the slot seed. 80:8035 initializes this seed byte to96 on the IPL-ready startup path."
+
+[[location]]
+address = "7E:0559"
+name = "random_next_index"
+width = 1
+count = 1
+owner = "system"
+notes = "Next random-table cursor used by 80:82C7 and 80:8299; 80:82E7 sets 54 before three refills."
+
+[[location]]
+address = "7E:2000"
+name = "music_sample_cache"
+width = 1
+count = 32
+owner = "system"
+notes = "80:941A second sample path initializes FF bytes and deduplicates values from ROM9A59 before uploading. Overlays the layer-1 tilemap ring (2000-27FF) selected by ROM 83:8FF0 and written by 83:8E85. Menu831A also writes consecutive tile words from2000 with64byte row stride."
+
+[[location]]
+address = "7E:2020"
+name = "music_song_header"
+width = 1
+count = 50
+owner = "system"
+notes = "80:941A loads a song resource here; word+2 must be3253, byte+1A selects sample upload mode. Describes the proven header before the sample list, not the entire resource extent."
+
+[[location]]
+address = "7E:2052"
+name = "music_sample_list"
+width = 1
+count = 32
+owner = "system"
+notes = "80:941A first uploads direct sample IDs; bit7 switches to ROM lookup/cache path, FF terminates that path."
+
+[[location]]
+address = "7E:0584"
+name = "music_apu_upload_address"
+width = 2
+count = 1
+owner = "system"
+notes = "80:941A uses this APUIO0 upload destination when the song header mode byte is zero."
+
+[[location]]
+address = "7E:0586"
+name = "music_apu_reply"
+width = 2
+count = 1
+owner = "system"
+notes = "80:941A copies the APUIO0/APUIO1 reply here after command12."
+
+[[location]]
+address = "7E:0588"
+name = "music_sample_upload_mode"
+width = 1
+count = 1
+owner = "system"
+notes = "80:941A stores the song mode byte or clears it with TRB before optional9703 reset."
+
+[[location]]
+address = "7E:0564"
+name = "menu_draw_mode"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:D905 selects mode20 for spell-shop text."
+
+[[location]]
+address = "7E:09BA"
+name = "menu_purchase_price"
+width = 3
+count = 1
+owner = "menu"
+notes = "82:D905 stores the adjusted price into the first two bytes only; the original leaves the third byte unchanged."
+
+[[location]]
+address = "7E:09CF"
+name = "menu_selected_spell"
+width = 2
+count = 1
+owner = "menu"
+notes = "Phase-dependent selection: D905 uses the spell-ID byte; F9F2/FA2E use a nine-bit item-ID word and clear both bytes after addition."
+
+[[location]]
+address = "7E:0A06"
+name = "item_record_id"
+width = 2
+owner = "item"
+notes = "Item selector of the record routines 81:F194, F1C5, F291 and F2A9; the low nine bits index the item tables. Set by the menu, battle and inventory code."
+
+[[location]]
+address = "7E:0A09"
+name = "item_record_pointer"
+width = 2
+owner = "item"
+notes = "Offset of the selected item's record in bank 96, from the word table at 96:CF69; computed by 81:F291."
+
+[[location]]
+address = "7E:0A0D"
+name = "spell_record_pointer"
+width = 2
+owner = "item"
+notes = "Offset of the selected spell's record in bank 95, from the word table at 95:FA5B; computed by 81:F446."
+
+[[location]]
+address = "7E:0A0B"
+name = "menu_spell_record_id"
+width = 1
+count = 1
+owner = "menu"
+notes = "Spell ID consumed by81:F414 and set by82:D905."
+
+[[location]]
+address = "7E:0A7B"
+name = "menu_party_first_id"
+width = 1
+count = 1
+owner = "menu"
+notes = "First party ID;82:9918 scans with Y against byte0A7A. Only the first byte is catalogued, without assuming a scan bound."
+
+[[location]]
+address = "7E:0B77"
+name = "record_buffer"
+width = 1
+count = 54
+owner = "item"
+notes = "Work buffer of the record loaders. 81:F1C5 clears all 54 bytes, then stores the item name (12 bytes plus a zero at 0B83) and the compacted record from 0B84. 81:F414 stores eight spell name bytes, a DP-low terminator and eleven payload bytes; price word is offset10. Item-record byte0B93 is the relative equipment-script offset consumed by85DA43."
+
+[[location]]
+address = "7E:0CD9"
+name = "menu_price_discount_item"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:9918 checks low9 bits for item167 after finding party ID1."
+
+[[location]]
+address = "7E:14DB"
+name = "menu_spell_window_state_2"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:D905 clears window-state base14D9 indexed by X2."
+
+[[location]]
+address = "7E:14ED"
+name = "menu_spell_window_state_2_alt"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:D905 clears alternate window-state base14EB indexed by X2. Equipment selection also reads this byte at82:B8AF:2 removes,4 discards,other values open the item picker."
+
+[[location]]
+address = "7E:14F4"
+name = "menu_spell_member_count"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:D905 copies the party-count byte here before HDMA setup."
+
+[[location]]
+address = "7E:1544"
+name = "menu_price_adjust_mode"
+width = 1
+count = 1
+owner = "menu"
+notes = "Zero always halves purchase price; nonzero lets82:9918 examine party/item state."
+
+[[location]]
+address = "7E:1545"
+name = "menu_display_price"
+width = 2
+count = 1
+owner = "menu"
+notes = "Adjusted spell-shop price written by82:D905 before itsD922 checkpoint."
+
+[[location]]
+address = "7E:05AA"
+name = "field_layer_table_offset"
+width = 2
+count = 1
+owner = "field"
+notes = "83:F9D9 reads this word as the byte index into the layer cell-base table at7F:D008;80:EC78 uses it to select section dimensions."
+
+[[location]]
+address = "7E:05B9"
+name = "field_section_width"
+width = 2
+count = 1
+owner = "field"
+notes = "83:F9F7 multiplies by the low width byte.80:EC78 writes the width low byte here and the high byte from TDC into05BA;83:F86B uses the full word for a row stride."
+
+[[location]]
+address = "7E:2800"
+name = "field_layer0_tilemap"
+width = 2
+count = 1024
+owner = "field"
+notes = "Layer 0 32x32 tilemap ring. ROM 83:8FF0 table selects its bank-7E base; 83:8E85 writes metatile quadrants and wraps rows with 07FF."
+
+[[location]]
+address = "7E:3000"
+name = "field_layer2_tilemap"
+width = 2
+count = 1024
+owner = "field"
+notes = "Layer 2 32x32 tilemap ring. ROM 83:8FF0 table selects its bank-7E base; 83:8E85 writes metatile quadrants and wraps rows with 07FF."
+
+[[location]]
+address = "7F:D095"
+name = "field_object_state_bits"
+width = 1
+count = 1
+owner = "field"
+notes = "83:8AC9/8AD5/8AE5 test, set and clear indexed object bits using 83:8AF7 and the ROM80:BE45 mask table. Base only; no extent inferred across D0A2 fields."
+
+[[location]]
+address = "7F:D028"
+name = "field_layer_coarse_scroll_cache"
+width = 2
+count = 5
+owner = "field"
+notes = "83:8D42 writes pixel-scroll words divided by sixteen at D028+X and D02A+X for X=6,4,2,0. These writes overlap; five words cover the proven cache, including disabled layers. Descending layer order determines the final contents."
+
+[[location]]
+address = "7E:09B9"
+name = "scene_script_bank"
+width = 1
+count = 1
+owner = "field"
+notes = "Scene-script bank byte.80:C0B7 increments it through the current DB when Y enters the positive half, loads DB from it and resets Y to8000.80:C12E initializes it from09A0."
+
+[[location]]
+address = "7E:0B68"
+name = "ancient_cave_total_hours"
+width = 1
+count = 1
+owner = "cave"
+notes = "84:890B adds the current Cave hour byte with saturation at FF."
+
+[[location]]
+address = "7E:0B69"
+name = "ancient_cave_total_minutes"
+width = 1
+count = 1
+owner = "cave"
+notes = "84:890B adds the current Cave minutes, subtracting sixty once and carrying into B68."
+
+[[location]]
+address = "7E:0B5B"
+name = "ancient_cave_counter"
+width = 2
+count = 1
+owner = "cave"
+notes = "84:890B adds this word to B72 with saturation at FFFF; the counted activity is not yet identified."
+
+[[location]]
+address = "7E:0B72"
+name = "ancient_cave_total_counter"
+width = 2
+count = 1
+owner = "cave"
+notes = "84:890B accumulates B5B into this word with saturation at FFFF."
+
+[[location]]
+address = "7E:E200"
+name = "ancient_cave_carry_count"
+width = 2
+count = 1
+owner = "cave"
+notes = "84:890B stores a word count after scanning Iris and blue equipment; consumption doubles the low byte and uses it as a byte limit. Original overflow is retained. Scene labels reuse this base for the previous decoded zero-terminated string; no fixed extent is implied."
+
+[[location]]
+address = "7E:E202"
+name = "ancient_cave_carry_items"
+width = 2
+count = 1
+owner = "cave"
+notes = "Start of variable-length item words appended through WMDATA, then consumed after restoration by84:8A84. Low nine bits are item ID, upper seven bits encode quantity."
+
+[[location]]
+address = "7F:E756"
+name = "ancient_cave_exit_hours"
+width = 1
+count = 1
+owner = "cave"
+notes = "84:890B stages current hours before restoring the old play time and adds this byte afterward."
+
+[[location]]
+address = "7F:E757"
+name = "ancient_cave_exit_minutes"
+width = 1
+count = 1
+owner = "cave"
+notes = "84:890B stages current minutes before restoring the old play time and adds this byte afterward."
+
+[[location]]
+address = "7F:E759"
+name = "ancient_cave_inventory_mode"
+width = 1
+count = 1
+owner = "cave"
+notes = "Nonzero skips the Iris/blue scan and selects the saved item list at7F:BF00 after restoration."
+
+[[location]]
+address = "7F:B000"
+name = "ancient_cave_state_backup"
+width = 1
+count = 1931
+owner = "cave"
+notes = "84:8B20 has eleven destination-bank-length records covering1931 bytes.84:890B reads this consecutive backup through WMDATA."
+
+[[location]]
+address = "7F:BF00"
+name = "ancient_cave_saved_items"
+width = 2
+count = 1
+owner = "cave"
+notes = "Start of the alternate zero-terminated item-word list consumed at84:8A43 whenE759 is nonzero."
+
+[[location]]
+address = "7E:0B6C"
+name = "ancient_cave_defeat_count"
+width = 2
+count = 1
+owner = "cave"
+notes = "84:8B9C increments this word on Cave defeat and retains FFFF when it would wrap."
+
+[[location]]
+address = "7E:05B3"
+name = "field_reload_flags"
+width = 1
+count = 1
+owner = "field"
+notes = "84:8B9C sets bit40 on Cave restart;83:B76E assigns2 or6 for a map rectangle."
+
+[[location]]
+address = "7E:05B4"
+name = "field_transition_source_map"
+width = 1
+count = 1
+owner = "field"
+notes = "83:B76E copies the current map byte here.84:8B9C stores the low direct-page byte;83:B254 tests nonzero for the next Cave floor."
+
+[[location]]
+address = "7E:05C0"
+name = "field_unk_05c0"
+width = 1
+count = 1
+owner = "field"
+notes = "84:8B9C stores F0 on Cave restart; the later consumer is not yet reconstructed."
+
+[[location]]
+address = "7E:05AE"
+name = "field_destination_map"
+width = 1
+count = 1
+owner = "field"
+notes = "83:B76E selects the current map or rectangle byte8;83:803D swaps this word with the current map before reload."
+
+[[location]]
+address = "7E:05B0"
+name = "field_destination_x"
+width = 1
+count = 1
+owner = "field"
+notes = "Rectangle byte6 from83:B76E;83:B2C4 copies it to leader X on the coordinate entry path. Destination X byte. TextBDF1 copies the selected scene-cell X from120A."
+
+[[location]]
+address = "7E:05B1"
+name = "field_destination_y"
+width = 1
+count = 1
+owner = "field"
+notes = "Rectangle byte7 from83:B76E;83:B2CA copies it to leader Y on the coordinate entry path. Destination Y byte. TextBDF1 copies the selected scene-cell Y from120B."
+
+[[location]]
+address = "7E:05B2"
+name = "field_destination_parameters"
+width = 1
+count = 1
+owner = "field"
+notes = "83:B76E copies rectangle byte5; its low nibble selects the transition type and F in the high nibble inherits066A shifted left4. Packed destination parameters. TextBDF1 retains the low nibble and inserts its operand shifted left four in8-bit A."
+
+[[location]]
+address = "7F:F8A2"
+name = "field_battle_result"
+width = 1
+count = 1
+owner = "field"
+notes = "83:8401 reads the battle result; value1 selects Ancient Cave defeat reset or the game-over tail."
+
+[[location]]
+address = "7F:F8A3"
+name = "field_battle_source"
+width = 1
+count = 1
+owner = "field"
+notes = "83:83E0 stores FF for the field encounter wrapper;83:8445 skips the actor-touch scan when this byte is FF."
+
+[[location]]
+address = "7E:E100"
+name = "sprite_allocation_flags"
+width = 1
+count = 128
+owner = "actor"
+notes = "83:AB61 clears all128 allocation bytes;83:AB7C scans and marks free sprite slots."
+
+[[location]]
+address = "7E:0734"
+name = "field_camera_actor"
+width = 1
+count = 1
+owner = "field"
+notes = "8E:B09C loads this byte with X8 for the indexed cell-coordinate reads; pixel offsets use unindexed actor0."
+
+[[location]]
+address = "7E:05A4"
+name = "field_camera_scroll_x"
+width = 2
+count = 1
+owner = "field"
+notes = "8E:B09C stores actor0 fineX minus128; absolute DB-relative word access."
+
+[[location]]
+address = "7E:05A6"
+name = "field_camera_scroll_y"
+width = 2
+count = 1
+owner = "field"
+notes = "8E:B09C stores actor0 fineY minus112; absolute DB-relative word access."
+
+[[location]]
+address = "7E:09A9"
+name = "unk_7E09A9"
+width = 1
+count = 1
+owner = "field"
+notes = "Cleared through a bank-00 long write by 80:EF8E before scene graphics setup. Recovery clears mask04 through a bank-zero long address before palette setup,then sets mask02 to enable the palette step."
+
+[[location]]
+address = "7E:F016"
+name = "field_header_object_records_offset"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E reads this word as two bytes to locate ten-byte object records relative to F000."
+
+[[location]]
+address = "7F:D0F5"
+name = "field_scene_record_list"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E publishes the bank-A1 list selected from the regular map table or E6A2."
+
+[[location]]
+address = "7F:D0F7"
+name = "field_scene_record_count"
+width = 1
+count = 1
+owner = "field"
+notes = "80:EF8E publishes the low seven bits of list header byte 2; a zero count retains the original byte-counter underflow."
+
+[[location]]
+address = "7F:D0F8"
+name = "field_palette_source"
+width = 2
+count = 1
+owner = "field"
+notes = "80:F338 copies scene palette bytes from this source offset in bank 9B to the CGRAM buffer at 0320."
+
+[[location]]
+address = "7F:D0FA"
+name = "field_palette_skip_bytes"
+width = 2
+count = 1
+owner = "field"
+notes = "80:F338 skips this many CGRAM buffer bytes, then copies 0100 minus this value bytes, modulo 16 bits. The routine clears palette color zero afterward."
+
+[[location]]
+address = "7F:D78C"
+name = "field_object_sprite_allocation"
+width = 1
+count = 1
+owner = "field"
+notes = "80:EF8E stores the sprite allocator result here, indexed by object record ID. Base only; extent is not inferred."
+
+[[location]]
+address = "7F:D80C"
+name = "field_object_graphics_shape"
+width = 1
+count = 1
+owner = "field"
+notes = "80:EF8E combines width minus one, shifted left, with height minus one for sprite-size and graphics-copy tables. Indexed base only."
+
+[[location]]
+address = "7F:D88C"
+name = "field_object_graphics_palette"
+width = 1
+count = 1
+owner = "field"
+notes = "80:EF8E publishes the first nonzero tile word bits 10-12 as the object palette index. Indexed base only."
+
+[[location]]
+address = "7F:D0C6"
+name = "field_auxiliary_resource_offset"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E publishes C000 plus the decoded auxiliary resource header word."
+
+[[location]]
+address = "7F:D0C8"
+name = "unk_7FD0C8"
+width = 1
+count = 1
+owner = "field"
+notes = "80:EF8E stores the direct-page register low byte here after loading the auxiliary resource; normally zero."
+
+[[location]]
+address = "7F:D0C9"
+name = "field_auxiliary_table_offset"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E initializes FFFF and replaces it with the immediate C002 when the auxiliary resource is present."
+
+[[location]]
+address = "7F:E69D"
+name = "cave_tileset_resource"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E selects this tileset resource index when map flag bit 0 is set; zero skips tileset and object loading."
+
+[[location]]
+address = "7F:E69F"
+name = "cave_palette_source"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E selects this bank-9B palette source offset for generated cave maps."
+
+[[location]]
+address = "7F:E6A2"
+name = "cave_scene_record_list"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E selects this bank-A1 scene record list for generated cave maps; zero skips list indexing."
+
+[[location]]
+address = "7F:EC00"
+name = "field_scene_record_offsets"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E publishes each indexed list offset plus its bank-A1 list base and a zero terminator. Indexed base only."
+
+[[location]]
+address = "7F:ED00"
+name = "field_scene_record_header_words"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EF8E publishes the two bytes at each indexed scene record address minus one. Indexed base only."
+
+[[location]]
+address = "7F:D0A6"
+name = "unk_7FD0A6"
+width = 1
+count = 8
+owner = "object"
+notes = "$83:E94F scans these eight bytes for the first negative entry while setting up an object, then stores the id in $54 there."
+
+[[location]]
+address = "7F:D4F3"
+name = "object_spawn_ids"
+width = 1
+count = 2
+owner = "object"
+notes = "Animation and second id that object opcode $8E takes from here, as opcode $19 takes them from its operands."
+
+[[location]]
+address = "7F:D90C"
+name = "object_frame_pointer"
+width = 3
+count = 32
+owner = "object"
+notes = "24-bit pointer to the frame data of an object, built by $83:E200 from the animation record and the frame."
+
+[[location]]
+address = "7F:D9CC"
+name = "unk_7FD9CC"
+width = 1
+count = 32
+owner = "object"
+notes = "Byte that object opcode $5x adds to the script position; swapped with $7F:DA2C by the slot exchange at $83:E8C6."
+
+[[location]]
+address = "7F:DA2C"
+name = "unk_7FDA2C"
+width = 1
+count = 32
+owner = "object"
+notes = "Frame that object opcode $25 sets and distance, doubled, that opcode $28 jumps; swapped with $7F:D9CC by the slot exchange at $83:E8C6."
+
+[[location]]
+address = "7F:DA4C"
+name = "object_animation_request"
+width = 1
+count = 32
+owner = "object"
+notes = "Animation id that object opcode $26 sets up through the animation routine at $83:EC9C."
+
+[[location]]
+address = "7F:DA6C"
+name = "object_screen_x"
+width = 2
+count = 32
+owner = "object"
+notes = "Object x position; opcode $13 sets it to the scroll position plus 128."
+
+[[location]]
+address = "7F:DAAC"
+name = "object_screen_y"
+width = 2
+count = 32
+owner = "object"
+notes = "Object y position; opcode $13 sets it to the scroll position plus 112."
+
+[[location]]
+address = "7F:DAEC"
+name = "object_step_counter"
+width = 1
+count = 32
+owner = "object"
+notes = "$83:E0C7 increments it each frame for objects without the blink flag and acts when it reaches $20."
+
+[[location]]
+address = "7F:DB0C"
+name = "object_flags"
+width = 1
+count = 32
+owner = "object"
+notes = "Bit 4 selects the blink counter, bit 5 lets opcode $1A set a frame, bit 6 is set by $2B and bit 7 by $EA."
+
+[[location]]
+address = "7F:DB2C"
+name = "object_frame"
+width = 1
+count = 32
+owner = "object"
+notes = "Current frame number; $83:E200 stores it and opcode $2C adds the operand to it."
+
+[[location]]
+address = "7F:DCDC"
+name = "object_display_offset_x"
+width = 2
+count = 32
+owner = "object"
+notes = "Object slots after the actor entries of $7F:DC8C; the $F6 nibble offsets add to it."
+
+[[location]]
+address = "7F:DD6C"
+name = "object_display_offset_y"
+width = 2
+count = 32
+owner = "object"
+notes = "Object slots after the actor entries of $7F:DD1C; the $F6 nibble offsets add to it."
+
+[[location]]
+address = "7F:DDAC"
+name = "unk_7FDDAC"
+width = 1
+count = 2
+owner = "object"
+notes = "Both bytes are cleared with the direct page at the start of the object update at $83:E03E."
+
+[[location]]
+address = "7F:DDFE"
+name = "object_fine_x"
+width = 2
+count = 32
+owner = "object"
+notes = "Object slots after the actor entries of $7F:DDAE; opcode $2F copies actor 0 into it. Scene circle helper86:C4A8 reuses7F:DE00..DEFF for its extent table;this is an alias,not independent storage."
+
+[[location]]
+address = "7F:DE8E"
+name = "object_fine_y"
+width = 2
+count = 32
+owner = "object"
+notes = "Object slots after the actor entries of $7F:DE3E; opcode $2F copies actor 0 into it. Scene circle helper86:C4A8 reuses7F:DE00..DEFF for its extent table;this is an alias,not independent storage."
+
+[[location]]
+address = "7F:DFAE"
+name = "unk_7FDFAE"
+width = 1
+count = 32
+owner = "object"
+notes = "Set to 1 when a script ends with bit 4 of the object state set; the slot exchange at $83:E8C6 increments it for the higher slot."
+
+[[location]]
+address = "7F:DFCE"
+name = "object_loop_pointer"
+width = 3
+count = 32
+owner = "object"
+notes = "24-bit script position that opcode $7x records and opcode $80 returns to."
+
+[[location]]
+address = "7F:E08E"
+name = "object_loop_counter"
+width = 1
+count = 32
+owner = "object"
+notes = "Repeat count that opcode $7x sets and opcode $80 decrements."
+
+[[location]]
+address = "7F:E0AE"
+name = "object_sprite_vram_base"
+width = 2
+count = 32
+owner = "object"
+notes = "VRAM base returned by the sprite allocator when $83:ECDE sets up the object."
+
+[[location]]
+address = "7F:E0EE"
+name = "object_animation_pointer"
+width = 3
+count = 32
+owner = "object"
+notes = "24-bit animation data pointer loaded from the record table at $83:F388."
+
+[[location]]
+address = "7F:E1AE"
+name = "object_animation_id"
+width = 1
+count = 32
+owner = "object"
+notes = "Animation id of the object, $FF when the slot is free; $83:EC9C sets it and $83:F205 clears it."
+
+[[location]]
+address = "7F:E1F6"
+name = "object_animation_flags"
+width = 1
+count = 32
+owner = "object"
+notes = "Low nibble of the animation record byte at $83:F38B."
+
+[[location]]
+address = "7F:E23E"
+name = "object_sprite_size"
+width = 1
+count = 32
+owner = "object"
+notes = "High nibble of the animation record byte at $83:F38B; indexes the sprite slot counts at $83:ABF4."
+
+[[location]]
+address = "7F:E286"
+name = "object_sprite_slot_a"
+width = 1
+count = 32
+owner = "object"
+notes = "First sprite slot returned by the allocator at $83:ECDE; $FF when none."
+
+[[location]]
+address = "7F:E2CE"
+name = "object_sprite_slot_b"
+width = 1
+count = 32
+owner = "object"
+notes = "Second sprite slot returned by the allocator at $83:ECDE; $FF when none."
+
+[[location]]
+address = "7F:E33E"
+name = "object_draw_flags"
+width = 1
+count = 32
+owner = "object"
+notes = "Opcode $2E loads it from the script; the spin and zoom opcode $14 sets bit 1 for objects behind the camera."
+
+[[location]]
+address = "7F:E386"
+name = "object_blink_counter"
+width = 1
+count = 32
+owner = "object"
+notes = "Blink countdown used while bit 4 of $7F:DB0C is set."
+
+[[location]]
+address = "7F:E3A6"
+name = "unk_7FE3A6"
+width = 1
+count = 32
+owner = "object"
+notes = "Receives the source slot in $83:EE0E when an object takes over another slot's animation; $FF when the slot is free."
+
+[[location]]
+address = "7E:09D1"
+name = "menu_list_mode"
+width = 2
+owner = "menu"
+notes = "Selects the layout of the item and spell list windows: 2 lists spells, 4, 7 and $FF pick other variants, anything else the default list. Original main selection writes the paired mode word;9B51 compares both bytes before choosing windows."
+
+[[location]]
+address = "7E:14AF"
+name = "menu_list_selection"
+width = 2
+owner = "menu"
+notes = "Selected list entry; $82:A918 treats $FF as none and halves the value for the two-column spell list. A711 stores the original sixteen-bit FBE5 result;the low-byte FF sentinel still controls selection."
+
+[[location]]
+address = "7E:14B5"
+name = "menu_list_top_row"
+width = 2
+owner = "menu"
+notes = "First visible row of the list; the cursor sprite position is the selection less this row."
+
+[[location]]
+address = "7E:14B7"
+name = "menu_list_overflow"
+width = 2
+owner = "menu"
+notes = "Number of list entries beyond the six visible rows. 9C10 writes the full Y word while configuring overflow geometry."
+
+[[location]]
+address = "7E:14B9"
+name = "menu_list_count"
+width = 1
+owner = "menu"
+notes = "Number of entries in the list being shown."
+
+[[location]]
+address = "7E:1509"
+name = "menu_scroll_thumb_y"
+width = 2
+owner = "menu"
+notes = "$82:8C43 places the scroll thumb at this y plus the current row times the step."
+
+[[location]]
+address = "7E:150B"
+name = "menu_scroll_track"
+width = 2
+owner = "menu"
+notes = "$82:8CC1 divides this track length by the rows past the window to get the thumb step."
+
+[[location]]
+address = "7E:150D"
+name = "menu_scroll_step"
+width = 2
+owner = "menu"
+notes = "Thumb step per row, set by $82:8CC1."
+
+[[location]]
+address = "7E:150F"
+name = "menu_scroll_row"
+width = 2
+owner = "menu"
+notes = "Current row of the scroll bar."
+
+[[location]]
+address = "7E:152E"
+name = "menu_scroll_range"
+width = 2
+owner = "menu"
+notes = "Rows past the window, set by $82:8C85; the scroll bar is hidden when it is not positive."
+
+[[location]]
+address = "7E:1530"
+name = "menu_scroll_window_rows"
+width = 2
+owner = "menu"
+notes = "Rows the window shows; $82:8C85 subtracts it from the total to get the range. 8D47 writes the first zero-high list parameter word."
+
+[[location]]
+address = "7E:1542"
+name = "menu_shop_list_count"
+width = 1
+owner = "menu"
+notes = "Number of sale lists in the shop being shown; the shop title uses it minus one as an index. E319 increments the live byte before storing DP08 as a pointer at93C0+X."
+
+[[location]]
+address = "7E:155C"
+name = "menu_tile_attributes"
+width = 2
+owner = "menu"
+notes = "Tile attribute bits (palette and priority) ORed into the digits and glyphs the menu draws."
+
+[[location]]
+address = "7E:1570"
+name = "system_multiply_a"
+width = 2
+owner = "menu"
+notes = "First factor of the multiply at $82:8000."
+
+[[location]]
+address = "7E:1572"
+name = "system_multiply_b"
+width = 2
+owner = "menu"
+notes = "Second factor of the multiply at $82:8000."
+
+[[location]]
+address = "7E:1574"
+name = "system_multiply_product"
+width = 4
+owner = "menu"
+notes = "32-bit product of the multiply at $82:8000. Battle85:97D1 clears its reused byte at1577; this is phase storage, not a separate allocation."
+
+[[location]]
+address = "7E:14A9"
+name = "menu_cursor_slot"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:8B08 reads the active sprite slot as a word; subtracting five selects the cursor item. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14AB"
+name = "menu_pressed_a"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 tests the first newly pressed menu button byte. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14AC"
+name = "menu_pressed_b"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 tests directions and the second menu action byte. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14B3"
+name = "menu_list_index"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:88A0 stores the flattened row/column item index. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation. FBE5 reads the base word,including the adjacent index byte,before adding14B5 and doubling;neither byte is discarded."
+
+[[location]]
+address = "7E:14C1"
+name = "menu_item_flags"
+width = 1
+count = 1
+owner = "menu"
+notes = "Shop DB15 updates the flags at14C1+1 after remembering the selected row. 82:8720 indexes item flags; bits7/6 report the top/bottom edge,82:8B08 retains bit0 before polling. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14C7"
+name = "menu_item_limit"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 indexes item limits; zero selects row-count wrapping. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14D9"
+name = "menu_item_column"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 indexes the current item column; this base also backs window state in other menu contexts. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14EB"
+name = "menu_item_row"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 indexes the current item row; this base also backs window state in other menu contexts. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14F1"
+name = "menu_item_columns"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 indexes the item column count. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:14F7"
+name = "menu_item_rows"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:8720 indexes the item row count. The native contract allows X0..255; this is an indexed table base, not a disjoint256-element allocation."
+
+[[location]]
+address = "7E:1260"
+name = "battle_background_map_state"
+width = 1
+count = 1
+owner = "battle"
+notes = "Effect opcode5B sets01 after copying 2000-27FF into 3800-3FFF. Opcode5A setsFF. The frame runner consumes and clears this state at81:8B95."
+
+[[location]]
+address = "7E:15B4"
+name = "battle_background_upload_request"
+width = 1
+count = 1
+owner = "battle"
+notes = "Effect opcode59 stores the next stream byte; opcodes5A/5B store04. The frame runner consumes this index through97:B554 and queues a2048-byte upload from3800."
+
+[[location]]
+address = "7E:1A8F"
+name = "battle_vram_queue"
+width = 6
+count = 16
+owner = "battle"
+notes = "Six-byte upload records: length, WRAM source, VRAM destination. $85:ECDB searches sixteen records; $85:8DC5 consumes them."
+
+[[location]]
+address = "7E:1BEC"
+name = "battle_effect_active_count"
+width = 1
+owner = "battle"
+notes = "Effect script count. $81:895E initializes one; opcode $00 at $81:915B decrements with original byte underflow. $81:8BCE tests completion."
+
+[[location]]
+address = "7E:DF00"
+name = "battle_effect_graphics_buffer"
+width = 1
+owner = "battle"
+notes = "Decompression destination used by $81:99D0/$81:9A12 and published to the VRAM queue. Resource length determines the written span."
+
+[[location]]
+address = "7E:1254"
+name = "battle_display_mode"
+width = 1
+owner = "battle"
+notes = "Effect caller $81:895E requests mode $09 before $85:AB98."
+
+[[location]]
+address = "7E:1493"
+name = "battle_effect_frame_counter"
+width = 1
+owner = "battle"
+notes = "Cleared on effect entry; incremented after each $81:8BC7 frame wait."
+
+[[location]]
+address = "7E:15AB"
+name = "battle_sprite_build_mode"
+width = 1
+owner = "battle"
+notes = "Effect caller saves and restores sprite build mode."
+
+[[location]]
+address = "7E:15AC"
+name = "battle_effect_saved_sprite_mode"
+width = 1
+owner = "battle"
+notes = "Saved $15AB value; cleanup writes it twice originally."
+
+[[location]]
+address = "7E:15AD"
+name = "battle_effect_bg2_request"
+width = 1
+owner = "battle"
+notes = "Effect frame clears request with TRB and invokes $85:9AF4."
+
+[[location]]
+address = "7E:15AE"
+name = "battle_effect_bg1_request"
+width = 1
+owner = "battle"
+notes = "Effect frame clears request with TRB and invokes $85:9BF1."
+
+[[location]]
+address = "7E:15AF"
+name = "battle_effect_bg3_request"
+width = 1
+owner = "battle"
+notes = "Effect frame clears request with TRB and invokes $85:9C08."
+
+[[location]]
+address = "7E:15B0"
+name = "battle_effect_status_request"
+width = 1
+owner = "battle"
+notes = "Effect frame clears request with TRB and invokes $85:9BDA."
+
+[[location]]
+address = "7E:15B1"
+name = "unk_7E15B1"
+width = 1
+owner = "battle"
+notes = "Cleared on $81:895E entry; meaning unresolved."
+
+[[location]]
+address = "7E:15B3"
+name = "unk_7E15B3"
+width = 1
+owner = "battle"
+notes = "Effect caller sets $FF during playback and $01 during cleanup."
+
+[[location]]
+address = "7E:15EB"
+name = "battle_effect_slot_counter"
+width = 1
+owner = "battle"
+notes = "Remaining script or actor records in $81:8A76 frame scan."
+
+[[location]]
+address = "7E:1B17"
+name = "unk_7E1B17"
+width = 1
+owner = "battle"
+notes = "Cleared when a negative background-map state releases the map."
+
+[[location]]
+address = "7E:1BEB"
+name = "unk_7E1BEB"
+width = 1
+owner = "battle"
+notes = "Cleared on $81:895E entry; meaning unresolved."
+
+[[location]]
+address = "7E:1BF1"
+name = "unk_7E1BF1"
+width = 2
+count = 8
+owner = "battle"
+notes = "Eight cleared words also hold sixteen palette brightness bytes."
+
+[[location]]
+address = "7E:4F8F"
+name = "battle_effect_script_slots"
+width = 44
+count = 30
+owner = "battle"
+notes = "Records scanned by $81:8A76: active +0, timer +1, delay +2, stream +3, repeat +5."
+
+[[location]]
+address = "7E:54B7"
+name = "battle_effect_actor_slots"
+width = 45
+count = 64
+owner = "battle"
+notes = "Effect actor records: active +0, timer +1, stream +3, velocity +1B/+1D, position +1F/+21, motion target +25."
+
+[[location]]
+address = "7E:0520"
+name = "unk_7E0520"
+width = 1
+owner = "field"
+notes = "83:ACBF writes FF through fixed bank-zero long addressing. 80:8035 writes FF before testing SRAM mirroring."
+
+[[location]]
+address = "7E:05B8"
+name = "unk_7E05B8"
+width = 1
+owner = "field"
+notes = "83:ACDA/AD9C/ADB5 writes destination setup values through caller DB."
+
+[[location]]
+address = "7E:05C1"
+name = "unk_7E05C1"
+width = 1
+owner = "field"
+notes = "83:AD29 writes FF through fixed bank-zero long addressing. Text opcode A9 also stores its second operand here when the first is at least2."
+
+[[location]]
+address = "7E:099D"
+name = "unk_7E099D"
+width = 1
+owner = "field"
+notes = "83:ACE9/ADC4 writes FF; AD62 reads before original song request."
+
+[[location]]
+address = "7E:0A7F"
+name = "unk_7E0A7F"
+width = 1
+owner = "field"
+notes = "83:AD89 writes seven before child 82:C352 when 0B51 bit 1 is set."
+
+[[location]]
+address = "7E:0B51"
+name = "unk_7E0B51"
+width = 1
+owner = "field"
+notes = "83:AD1C/AD80 tests bits 7 and 1 after selection child 82:E746."
+
+[[location]]
+address = "7F:D0BF"
+name = "unk_7FD0BF"
+width = 1
+owner = "field"
+notes = "83:AD2D writes FF through long addressing during resume setup."
+
+[[location]]
+address = "7F:E75A"
+name = "unk_7FE75A"
+width = 1
+owner = "field"
+notes = "83:AD36 writes original TDC accumulator low byte through long addressing."
+
+[[location]]
+address = "7E:1471"
+name = "unk_7E1471"
+width = 1
+owner = "field"
+notes = "83:A7AB copies 066A,X into this indexed base; extent unclaimed."
+
+[[location]]
+address = "7E:1559"
+name = "unk_7E1559"
+width = 1
+owner = "field"
+notes = "83:A7CC writes FF at this indexed base across 32 object indexes. Recovery82A0 searches kinds in slots0..30,omitting31;834A configures all32. Menu fields share the later kind slots."
+
+[[location]]
+name = "unk_7E0562"
+address = "7E:0562"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FD4E6"
+aliases = ["EVENT_CALL_DEPTH"]
+address = "7F:D4E6"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FD18C"
+aliases = ["EVENT_SLOT_TIMERS"]
+address = "7F:D18C"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E09C9"
+address = "7E:09C9"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FD100"
+aliases = ["EVENT_SCRIPT_FLAGS"]
+address = "7F:D100"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FD102"
+address = "7F:D102"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FD0C4"
+address = "7F:D0C4"
+width = 1
+count = 1
+owner = "field"
+notes = "Low byte of the previous map-label reference; D0C5 supplies the high byte. Word offset into the compressed bank-87 dictionary; scene phase storage."
+
+[[location]]
+name = "unk_7E085D"
+address = "7E:085D"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E089D"
+address = "7E:089D"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FE696"
+address = "7F:E696"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E079C"
+address = "7E:079C"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E079D"
+address = "7E:079D"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E120A"
+address = "7E:120A"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E120B"
+address = "7E:120B"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E05BD"
+aliases = ["WRAM_EVENT_UNK_05BD"]
+address = "7E:05BD"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed. TextAC48 copies the scene-cell X from120A here."
+
+[[location]]
+name = "unk_7E05BE"
+aliases = ["WRAM_EVENT_UNK_05BE"]
+address = "7E:05BE"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed. TextAC48 copies the scene-cell Y from120B here."
+
+[[location]]
+name = "unk_7FD0FD"
+address = "7F:D0FD"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7FF8A0"
+address = "7F:F8A0"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E081E"
+address = "7E:081E"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E085E"
+address = "7E:085E"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E08DE"
+address = "7E:08DE"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E089E"
+address = "7E:089E"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E120E"
+address = "7E:120E"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E120F"
+address = "7E:120F"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E1210"
+address = "7E:1210"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E1211"
+address = "7E:1211"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E1212"
+address = "7E:1212"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E091D"
+address = "7E:091D"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E08DD"
+address = "7E:08DD"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E05BF"
+aliases = ["WRAM_EVENT_UNK_05BF"]
+address = "7E:05BF"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed. TextAC48 stores its following operand here and sets7F:D0BF toFF."
+
+[[location]]
+name = "unk_7E09AD"
+address = "7E:09AD"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E1271"
+address = "7E:1271"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "unk_7E09B7"
+address = "7E:09B7"
+width = 1
+count = 1
+owner = "field"
+notes = "Session map tail; indexed base or scalar, extent unclaimed."
+
+[[location]]
+name = "battle_effect_spawn_stream"
+address = "7E:1494"
+width = 2
+count = 1
+owner = "battle"
+notes = "Stream for new effect slots."
+
+[[location]]
+name = "battle_effect_spawn_position"
+address = "7E:1496"
+width = 2
+count = 1
+owner = "battle"
+notes = "Packed horizontal and vertical spawn arguments."
+
+[[location]]
+name = "battle_effect_spawn_attributes"
+address = "7E:1498"
+width = 1
+count = 1
+owner = "battle"
+notes = "Attributes for new effect actors."
+
+[[location]]
+name = "battle_effect_branch_stream"
+address = "7E:15ED"
+width = 2
+count = 1
+owner = "battle"
+notes = "Shared spawn and conditional stream target."
+
+[[location]]
+name = "battle_effect_branch_parent"
+address = "7E:15EF"
+width = 2
+count = 1
+owner = "battle"
+notes = "Parent slot for field comparisons."
+
+[[location]]
+name = "battle_effect_target_count"
+address = "7E:4F0A"
+width = 1
+count = 1
+owner = "battle"
+notes = "Number of effect target records."
+
+[[location]]
+name = "battle_effect_special_party"
+address = "7E:11DE"
+width = 1
+count = 1
+owner = "battle"
+notes = "Special party effect positioning flag."
+
+[[location]]
+name = "battle_effect_enemy_positions"
+address = "7E:1399"
+width = 1
+count = 1
+owner = "battle"
+notes = "Base of original thirteen-byte effect position records. E5C2 uses offset3 at stride13 as party palette/flash state."
+
+[[location]]
+name = "battle_effect_party_positions"
+address = "7E:13DA"
+width = 1
+count = 1
+owner = "battle"
+notes = "Base of original fifteen-byte effect position records."
+
+[[location]]
+name = "battle_effect_special_horizontal"
+address = "7E:13D2"
+width = 1
+count = 1
+owner = "battle"
+notes = "Horizontal coordinate for special effect target four."
+
+[[location]]
+name = "battle_effect_special_vertical"
+address = "7E:13D4"
+width = 1
+count = 1
+owner = "battle"
+notes = "Vertical coordinate for special effect target four."
+
+[[location]]
+name = "battle_effect_frame_marker"
+address = "7E:12F3"
+width = 1
+count = 1
+owner = "battle"
+notes = "Frame marker written while battle action effects wait."
+
+[[location]]
+address = "7E:0A5B"
+name = "battle_action_disabled"
+width = 1
+count = 1
+owner = "battle"
+notes = "Nonzero skips actor action execution."
+
+[[location]]
+address = "7E:0A5C"
+name = "battle_action_effect_pending"
+width = 1
+count = 1
+owner = "battle"
+notes = "Pending action effect request; cleared before dispatch."
+
+[[location]]
+address = "7E:0B5D"
+name = "battle_result_count"
+width = 2
+count = 1
+owner = "battle"
+notes = "Result counter increments with original word saturation."
+
+[[location]]
+address = "7E:11DD"
+name = "battle_action_special_result"
+width = 1
+count = 1
+owner = "battle"
+notes = "Selects the alternate action result message and wait."
+
+[[location]]
+address = "7E:1266"
+name = "battle_message_count"
+width = 2
+count = 1
+owner = "battle"
+notes = "Action result presentation sets one message."
+
+[[location]]
+address = "7F:F44E"
+name = "battle_action_work"
+width = 1
+count = 136
+owner = "battle"
+notes = "Original action work; saved and restored as136bytes. Offset0A is the one-based status message ID.85D0CD consumes source/target, flags, signed HP/MP changes, variance, status chances and defense here; all accesses remain live."
+
+[[location]]
+address = "7F:FAB6"
+name = "battle_action_alternate"
+width = 1
+count = 1
+owner = "battle"
+notes = "Selects alternate actor action and effect presentation paths."
+
+[[location]]
+address = "7E:0A42"
+name = "battle_message_name_pointer"
+width = 2
+count = 1
+owner = "battle"
+notes = "Name pointer passed to the original action message builder; FAC9 also uses this storage as the relative script base."
+
+[[location]]
+address = "7E:0A44"
+name = "battle_message_name_bank"
+width = 1
+count = 1
+owner = "battle"
+notes = "ROM bank of the action message name; FAC9 also uses this byte as the relative script bank."
+
+[[location]]
+address = "7E:0A5D"
+name = "battle_action_target_request"
+width = 2
+count = 1
+owner = "battle"
+notes = "Original action target mask before byte target resolution."
+
+[[location]]
+address = "7E:057C"
+name = "unk_7E057C"
+width = 1
+owner = "field"
+notes = "Control byte gating 83:FC56/FC69 probe input handling; original access uses the live data bank. 80:8035 clears this byte before its title-button test."
+
+[[location]]
+address = "7F:D2A4"
+name = "field_saved_probe_position"
+width = 2
+owner = "field"
+notes = "Saved byte-sized probe X/Y pair; written by 83:F49A and restored by 83:F4A7."
+
+[[location]]
+address = "7F:D071"
+name = "field_saved_object_source"
+width = 2
+owner = "field"
+notes = "Saved object-region state used by 80:D136/D15B."
+
+[[location]]
+address = "7F:D073"
+name = "field_saved_object_size"
+width = 2
+owner = "field"
+notes = "Saved object-region state used by 80:D136/D15B."
+
+[[location]]
+address = "7F:D075"
+name = "field_saved_object_flags"
+width = 1
+owner = "field"
+notes = "Saved object-region state used by 80:D136/D15B."
+
+[[location]]
+address = "7F:D078"
+name = "field_saved_object_position"
+width = 2
+owner = "field"
+notes = "Saved object-region state used by 80:D136/D15B."
+
+[[location]]
+address = "7F:D75C"
+name = "field_pending_record_flags"
+aliases = ["EVENT_UNK_7FD75C"]
+width = 1
+count = 48
+owner = "field"
+notes = "Per-record pending object flags; 48 byte records scanned by 80:D227."
+
+[[location]]
+address = "7F:D133"
+name = "unk_7FD133"
+aliases = ["EVENT_UNK_7FD133"]
+width = 1
+owner = "field"
+notes = "Mode byte written by Object routes86/87 before the event probe; event value operandBF reads the same byte through D074+BF."
+
+[[location]]
+address = "7F:D048"
+name = "field_region_record_id"
+width = 1
+owner = "field"
+notes = "Record selected by the event object-region preparation."
+
+[[location]]
+address = "7F:D049"
+name = "field_region_changed_flags"
+width = 1
+owner = "field"
+notes = "Aggregate pending-object flags from the current region update."
+
+[[location]]
+address = "7F:D0C1"
+name = "field_control_change_pending"
+width = 1
+owner = "field"
+notes = "Set when the field control latch acknowledges bit 5."
+
+[[location]]
+address = "7E:099E"
+name = "scene_record_base"
+width = 2
+owner = "field"
+notes = "Base used by the original scene-record searches."
+
+[[location]]
+address = "7E:09A0"
+name = "scene_record_bank"
+width = 1
+owner = "field"
+notes = "Bank used for the scene-record base."
+
+[[location]]
+address = "7E:09B8"
+name = "scene_cursor_state"
+width = 1
+owner = "field"
+notes = "Byte preserved with the adjacent scene-script bank during record searches."
+
+[[location]]
+address = "7F:D06E"
+name = "field_pending_update_record_id"
+width = 1
+owner = "field"
+notes = "Record identifier retained while applying a probed object header."
+
+[[location]]
+address = "7F:D06F"
+name = "field_pending_update_record_index"
+width = 1
+owner = "field"
+notes = "Pending record index retained during the object-header update."
+
+[[location]]
+address = "7F:D04E"
+name = "field_selected_object_record_id"
+width = 1
+owner = "field"
+notes = "Identifier used by the selected object header."
+aliases = ["EVENT_OBJECT_OPERAND"]
+
+[[location]]
+address = "7F:D060"
+name = "field_object_control_kind"
+width = 1
+owner = "field"
+notes = "Kind byte from the object control header."
+
+[[location]]
+address = "7F:D4F1"
+name = "field_object_condition_flag"
+width = 1
+owner = "field"
+notes = "Flag index selected by the ROM object-condition table."
+
+[[location]]
+address = "7F:D4F2"
+name = "field_object_condition_extended"
+width = 1
+owner = "field"
+notes = "Selects the additional 32 flag bytes."
+
+[[location]]
+address = "7E:058E"
+name = "sound_parameter_inhibit"
+width = 1
+count = 1
+owner = "system"
+notes = "DB-relative inhibit byte for original driver command1A."
+
+[[location]]
+address = "7E:0590"
+name = "sound_resource_output"
+width = 1
+count = 4
+owner = "system"
+notes = "80:957D repeatedly stores at the first byte.80:93D6 resets the shared four-byte resource queue."
+
+[[location]]
+address = "7F:D067"
+name = "field_animation_saved_pending_position"
+width = 2
+owner = "field"
+notes = "Original animation-region snapshot. Restore before redraw. Final flags byte remains separate."
+
+[[location]]
+address = "7F:D069"
+name = "field_animation_saved_source_position"
+width = 2
+owner = "field"
+notes = "Original animation-region snapshot. Restore before redraw. Final flags byte remains separate."
+
+[[location]]
+address = "7F:D06B"
+name = "field_animation_saved_size"
+width = 2
+owner = "field"
+notes = "Original animation-region snapshot. Restore before redraw. Final flags byte remains separate."
+
+[[location]]
+address = "7F:D06D"
+name = "field_animation_saved_flags"
+width = 1
+owner = "field"
+notes = "Original animation-region snapshot. Restore before redraw. Final flags byte remains separate."
+
+[[location]]
+address = "7E:17AB"
+name = "field_animation_next_mask"
+width = 1
+count = 1
+owner = "field"
+notes = "Original animation slot traversal. Parallel object and phase arrays remain separate."
+
+[[location]]
+address = "7F:D04F"
+name = "field_animation_slot_object"
+width = 1
+count = 8
+owner = "field"
+notes = "Original animation slot traversal. Parallel object and phase arrays remain separate."
+
+[[location]]
+address = "7F:D057"
+name = "field_animation_slot_state"
+width = 1
+count = 8
+owner = "field"
+notes = "Original animation slot traversal. Parallel object and phase arrays remain separate."
+
+[[location]]
+address = "7E:0589"
+name = "sound_upload_source_cursor"
+width = 2
+owner = "system"
+notes = "Original DB-relative source cursor; updated before speculative prefetch."
+aliases = ["SOUND_SOURCE_POSITION"]
+
+[[location]]
+address = "7E:058B"
+name = "sound_upload_source_bank"
+width = 1
+owner = "system"
+notes = "Original DB-relative source bank; bank-rollover child publishes the incremented byte."
+aliases = ["SOUND_SOURCE_BANK"]
+
+[[location]]
+address = "7E:058C"
+name = "sound_upload_source_length"
+width = 2
+owner = "system"
+notes = "Original remaining length; its high byte doubles as the chunk counter."
+aliases = ["SOUND_SOURCE_LENGTH"]
+
+[[location]]
+address = "7E:0100"
+name = "field_oam_low_buffer"
+width = 1
+count = 512
+owner = "field"
+notes = "Original128 four-byte OAM records. AC7A writes hidden Y=F0 and clears the other bytes."
+
+[[location]]
+address = "7E:0300"
+name = "field_oam_high_buffer"
+width = 1
+count = 32
+owner = "field"
+notes = "Original packed OAM high bytes; AC7A clears all32."
+
+[[location]]
+address = "7F:D0B0"
+name = "field_oam_dirty"
+width = 1
+count = 1
+owner = "field"
+notes = "AC7A publishes1 after clearing both original OAM buffers."
+
+[[location]]
+address = "7E:099C"
+name = "scene_text_control"
+width = 1
+count = 1
+owner = "field"
+notes = "Scene bootstrap sets bit40 before9CB8 and clears the byte afterward."
+
+[[location]]
+address = "7E:1259"
+name = "scene_text_auxiliary"
+width = 1
+count = 1
+owner = "field"
+notes = "A368 clears this byte at the original accumulator width; other meaning remains unspecified."
+
+[[location]]
+address = "7F:E4B6"
+name = "unk_7FE4B6"
+width = 1
+count = 40
+owner = "actor"
+aliases = ["WRAM_ACTOR_WALK_PHASE"]
+notes = "Actor secondary walking phase. A6DF resets it using the original TDC byte."
+
+[[location]]
+address = "7F:E1CE"
+name = "actor_sprite_descriptor_step"
+width = 1
+count = 40
+owner = "actor"
+notes = "A9E5 stores twice descriptor byte1 here; original byte overflow retained."
+
+[[location]]
+address = "7E:12B9"
+name = "actor_sprite_descriptor_source"
+width = 1
+count = 1
+owner = "actor"
+notes = "Table base only; field records reuse battle storage. Table base only; field records reuse battle storage. Forty three-byte descriptor sources. A9E5 writes the low word and bank at slot-times-three offset."
+
+[[location]]
+address = "7E:1381"
+name = "actor_sprite_animation_table"
+width = 1
+count = 1
+owner = "actor"
+notes = "Table base only; field records reuse battle storage. Table base only; field records reuse battle storage. AA7D selects the original83:ABFC table word; caller supplies Y."
+
+[[location]]
+address = "7E:13D1"
+name = "actor_sprite_motion_table"
+width = 1
+count = 1
+owner = "actor"
+notes = "Table base only; field records reuse battle storage. Table base only; field records reuse battle storage. AA7D selects83:AC14 using sprite flags bits18 and stores at the DP+A9 word offset."
+
+[[location]]
+address = "7E:120C"
+name = "scene_actor_auxiliary"
+width = 1
+count = 1
+owner = "actor"
+notes = "Scene actor header auxiliary byte; bank-relative accesses retain DB."
+
+[[location]]
+address = "7E:0732"
+name = "sprite_upload_cursor"
+width = 2
+count = 1
+owner = "actor"
+notes = "Original sprite upload queue byte offset; caller X width determines accesses."
+
+[[location]]
+address = "7E:1331"
+name = "actor_sprite_vram_base"
+width = 1
+count = 1
+owner = "actor"
+notes = "Table base; original per-actor sprite VRAM words share phase storage."
+
+[[location]]
+address = "7E:11F9"
+name = "sprite_upload_animation"
+width = 1
+count = 1
+owner = "actor"
+notes = "Queue table base for original animation words; bounds are caller owned."
+
+[[location]]
+address = "7E:11E9"
+name = "sprite_upload_vram"
+width = 1
+count = 1
+owner = "actor"
+notes = "Queue table base for original VRAM target words."
+
+[[location]]
+address = "7E:11D9"
+name = "sprite_upload_bank"
+width = 1
+count = 1
+owner = "actor"
+notes = "Queue table base for original source banks; actor writes word, object writes byte. 84:9B3E reuses this byte for the preview green component."
+
+[[location]]
+address = "7E:05C2"
+name = "sprite_upload_source"
+width = 1
+count = 1
+owner = "actor"
+notes = "Queue table base for original source offsets."
+
+[[location]]
+address = "7F:E2EE"
+name = "actor_scene_motion_offset"
+width = 1
+count = 1
+owner = "actor"
+notes = "Per-actor motion contribution; scene reset stores original TDC byte."
+
+[[location]]
+address = "7F:E25E"
+name = "unk_7FE25E"
+width = 1
+count = 1
+owner = "actor"
+notes = "Per-actor transient byte reset by A686; more specific role unknown."
+
+[[location]]
+address = "7F:E2A6"
+name = "unk_7FE2A6"
+width = 1
+count = 1
+owner = "actor"
+notes = "Per-actor transient byte reset by A686; more specific role unknown."
+
+[[location]]
+address = "7F:E05E"
+name = "object_sprite_vram_offset"
+width = 1
+count = 1
+owner = "actor"
+notes = "Table base; original object sprite upload reads words at caller index."
+
+[[location]]
+address = "7F:D894"
+name = "object_sprite_source"
+width = 1
+count = 1
+owner = "actor"
+notes = "Table base for original three-byte object sprite sources."
+
+[[location]]
+address = "7E:0926"
+name = "scene_party_ids"
+width = 1
+count = 5
+owner = "field"
+notes = "Five original scene party actor IDs; reset selects actor zero."
+
+[[location]]
+address = "7E:097B"
+name = "scene_map_flags"
+width = 1
+count = 32
+owner = "field"
+notes = "Map bit array; B503 sets the current map bit and ADDF clears 32 bytes."
+
+[[location]]
+address = "7E:079E"
+name = "unk_7E079E"
+width = 1
+count = 32
+owner = "field"
+notes = "Parallel saved state array cleared by ADDF; role uncertain."
+
+[[location]]
+address = "7E:07BE"
+name = "unk_7E07BE"
+width = 1
+count = 32
+owner = "field"
+notes = "Parallel saved state array cleared by ADDF; role uncertain."
+
+[[location]]
+address = "7E:07DE"
+name = "unk_7E07DE"
+width = 1
+count = 32
+owner = "field"
+notes = "Parallel saved state array cleared by ADDF; role uncertain."
+
+[[location]]
+address = "7E:07FE"
+name = "unk_7E07FE"
+width = 1
+count = 32
+owner = "field"
+notes = "Parallel saved state array cleared by ADDF; role uncertain."
+
+[[location]]
+address = "7E:092B"
+name = "unk_7E092B"
+width = 1
+count = 16
+owner = "field"
+notes = "Sixteen original saved scene bytes initialized to FF."
+
+[[location]]
+address = "7E:093B"
+name = "unk_7E093B"
+width = 1
+count = 64
+owner = "field"
+notes = "Sixty-four original saved scene bytes initialized from TDC."
+
+[[location]]
+address = "7E:091E"
+name = "unk_7E091E"
+width = 1
+count = 8
+owner = "field"
+notes = "Eight saved scene bytes cleared by ADDF."
+
+[[location]]
+address = "7E:09DF"
+name = "unk_7E09DF"
+width = 1
+count = 1
+owner = "field"
+notes = "Saved scene option byte initialized to 02."
+
+[[location]]
+address = "7E:09E0"
+name = "unk_7E09E0"
+width = 1
+count = 1
+owner = "field"
+notes = "Saved scene option byte initialized to FF."
+
+[[location]]
+address = "7E:09EE"
+name = "unk_7E09EE"
+width = 1
+count = 2
+owner = "field"
+notes = "Saved scene option pair cleared by ADDF."
+
+[[location]]
+address = "7E:09E1"
+name = "unk_7E09E1"
+width = 1
+count = 2
+owner = "field"
+notes = "Saved scene option pair cleared by ADDF."
+
+[[location]]
+address = "7E:09E3"
+name = "unk_7E09E3"
+width = 1
+count = 1
+owner = "field"
+notes = "Saved scene option byte initialized to 20."
+
+[[location]]
+address = "7E:09E4"
+name = "unk_7E09E4"
+width = 1
+count = 1
+owner = "field"
+notes = "Saved scene option byte initialized to CC."
+
+[[location]]
+address = "7F:D0C5"
+name = "unk_7FD0C5"
+width = 1
+count = 1
+owner = "field"
+notes = "Original scene transient byte initialized from TDC."
+
+[[location]]
+address = "7E:0A11"
+name = "battle_action_message_id"
+width = 2
+count = 1
+owner = "battle"
+notes = "Packed original item, spell or IP message ID; its high byte also selects message kind."
+
+[[location]]
+address = "7E:09F2"
+name = "battle_message_window_columns"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original action message window column count. 85CE6F reuses this byte as the current target bit. Battle selection also reuses09F2 as a stat selector."
+
+[[location]]
+address = "7E:09F3"
+name = "battle_message_window_rows"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original action message window row count.81:E7A6 consumes it while clearing tiles;81:E7D2 preserves it using09F9. 85CE6F reuses this byte as the six-bit target count. Battle selection also reuses09F3 as a score modifier."
+
+[[location]]
+address = "7E:1B23"
+name = "battle_message_scroll_increment"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original action message scroll increment selected by ROM table."
+
+[[location]]
+address = "7E:EE00"
+name = "battle_action_message_tiles"
+width = 2
+count = 224
+owner = "battle"
+notes = "Seven original message tile rows cleared through the row child."
+
+[[location]]
+address = "7F:F000"
+name = "battle_message_resource_buffer"
+width = 1
+owner = "battle"
+notes = "Base of the original variable-length, zero-terminated action message expansion buffer. 9906 draws it from bank 7F."
+
+[[location]]
+address = "7E:1469"
+name = "world_map_object_table"
+width = 1
+owner = "world"
+notes = "Base of 22 original world object records, 29 bytes each. Indexed through direct page; phase fields reuse other catalogued storage."
+
+[[location]]
+address = "7E:0567"
+name = "menu_number_digits"
+width = 1
+count = 8
+owner = "text"
+notes = "Eight original number characters; hexadecimal mode fills six bytes. Accesses retain the caller data bank."
+
+[[location]]
+address = "7E:0570"
+name = "menu_number"
+width = 1
+count = 3
+owner = "text"
+notes = "Original 24-bit number, destructively consumed by decimal formatting. Accesses retain the caller data bank."
+
+[[location]]
+address = "7E:057B"
+name = "menu_number_format"
+width = 1
+count = 1
+owner = "text"
+notes = "Original menu number format; bit 3 selects hexadecimal digits."
+
+[[location]]
+address = "7E:125B"
+name = "scene_label_width"
+width = 1
+count = 1
+owner = "text"
+notes = "Original measured scene-label width and dictionary-reference countdown; phase dependent. C2A1 also uses125B as its width and reads125C/125D as a word height; the high byte overlaps the scene-label row position."
+
+[[location]]
+address = "7E:125D"
+name = "scene_label_row_position"
+width = 2
+count = 1
+owner = "text"
+notes = "Original scene-label row origin, centred by measured text width. Shared with text window state."
+
+[[location]]
+address = "7E:E300"
+name = "scene_label_current"
+width = 1
+count = 1
+owner = "text"
+notes = "Base of the variable-length current decoded scene label; extent belongs to the original string."
+
+[[location]]
+address = "7E:FF00"
+name = "scene_label_battle_buffer"
+width = 1
+count = 1
+owner = "text"
+notes = "Base of the zero-terminated battle scene label; the original prefix and number are appended."
+
+[[location]]
+address = "7E:1565"
+name = "menu_display_requests"
+width = 1
+count = 4
+owner = "menu"
+notes = "Four ordered menu requests: HDMA, window, sprite and selected tilemap. Original byte writes retain DB. The1566 byte selects list-scroll raster/upload rows with2,4,8,0x10 before sprite frames,then restores1;8E12 consumes the request. 82:9380 polls offset2 until sprite motion completes or a button interrupts."
+
+[[location]]
+address = "7E:156A"
+name = "menu_window_refresh"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original menu window refresh request, cleared by display-state initialization."
+
+[[location]]
+address = "7E:156B"
+name = "unk_7E156B"
+width = 1
+count = 1
+owner = "menu"
+notes = "Menu display-state byte cleared at initialization; more specific role unknown."
+
+[[location]]
+address = "7E:1553"
+name = "menu_cursor_enabled"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original menu cursor enable flag; cleared by display-state initialization."
+
+[[location]]
+address = "7E:1560"
+name = "menu_equipment_cursor"
+width = 2
+count = 1
+owner = "menu"
+notes = "Original equipment cursor word; display initialization writes the999 sentinel. Phase dependent.82:B976 references this address throughDP E7 before string8E:C50C;no larger array extent is claimed."
+
+[[location]]
+address = "7E:0563"
+name = "unk_7E0563"
+width = 1
+count = 1
+owner = "menu"
+notes = "Text/menu setup byte, initialized to 0F by menu display state; field reload clears it."
+
+[[location]]
+address = "7E:14D4"
+name = "unk_7E14D4"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:89A4 clears this indexed base at slots5..15 before initializing their sprite lists. Other indexed cells already have separate menu-phase names; no disjoint array extent is claimed."
+
+[[location]]
+address = "7E:14E6"
+name = "unk_7E14E6"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:89A4 clears this indexed base at slots5..15 before initializing their sprite lists. Other indexed cells already have separate menu-phase names; no disjoint array extent is claimed."
+
+[[location]]
+address = "7E:09CA"
+name = "menu_return_map"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original field map remembered when the menu-selected destination is FF."
+
+[[location]]
+address = "7E:155E"
+name = "menu_selection_reference"
+width = 2
+count = 1
+owner = "menu"
+notes = "Main menu selection word cleared before initializing auxiliary sprites."
+
+[[location]]
+address = "7E:E000"
+name = "menu_actor_update_buffer"
+width = 1
+count = 1
+owner = "menu"
+notes = "Base of four-byte opcode12 scripts emitted for up to five party slots. The indexed extent is phase dependent; no disjoint region is claimed."
+
+[[location]]
+address = "7E:09C8"
+name = "unk_7E09C8"
+width = 1
+count = 1
+owner = "menu"
+notes = "Main input toggles bit0 before refreshing the auxiliary display. Other flag meanings remain unknown."
+
+[[location]]
+address = "7E:09CD"
+name = "menu_item_quantity"
+width = 2
+count = 1
+owner = "menu"
+notes = "Original main-menu debug item shortcut writes one before five item-add calls; phase-dependent word."
+
+[[location]]
+address = "7E:09D3"
+name = "unk_7E09D3"
+width = 2
+count = 1
+owner = "menu"
+notes = "Main selection copies the same live list-index word into09D1 and09D3. No broader record layout is inferred."
+
+[[location]]
+address = "7E:14BD"
+name = "unk_7E14BD"
+width = 1
+count = 1
+owner = "menu"
+notes = "Main input writes FF before preparing the original selection display."
+
+[[location]]
+address = "7E:14BF"
+name = "unk_7E14BF"
+width = 1
+count = 1
+owner = "menu"
+notes = "Alternate selection writes three before the original selection child. Specific field meaning remains unknown."
+
+[[location]]
+address = "7F:F080"
+name = "unk_7FF080"
+width = 1
+count = 1
+owner = "menu"
+notes = "Main debug shortcut writes FF into233 indexed bytes at this base. In inventory/save context82:FCED selects two item-count nibbles per byte for IDs0000..01FF;85:C67B/C998 transfer the first256 bytes. It overlaps the phase-dependent message-resource buffer; no disjoint allocation is claimed."
+
+[[location]]
+address = "7E:14CD"
+name = "menu_item_origin_x_low"
+width = 1
+count = 1
+owner = "menu"
+notes = "Cursor-grid descriptor byte0 supplies the horizontal origin low byte at this indexed base. Indexed base only; no disjoint allocation or larger array extent is claimed."
+
+[[location]]
+address = "7E:14D3"
+name = "menu_item_origin_x_high"
+width = 1
+count = 1
+owner = "menu"
+notes = "Cursor-grid setup clears the horizontal origin high byte at this indexed base. Indexed base only; no disjoint allocation or larger array extent is claimed."
+
+[[location]]
+address = "7E:14DF"
+name = "menu_item_origin_y_low"
+width = 1
+count = 1
+owner = "menu"
+notes = "Cursor-grid descriptor byte1 supplies the vertical origin low byte at this indexed base. Indexed base only; no disjoint allocation or larger array extent is claimed."
+
+[[location]]
+address = "7E:14E5"
+name = "menu_item_origin_y_high"
+width = 1
+count = 1
+owner = "menu"
+notes = "Cursor-grid setup clears the vertical origin high byte at this indexed base. Indexed base only; no disjoint allocation or larger array extent is claimed."
+
+[[location]]
+address = "7E:14FD"
+name = "menu_item_cell_width"
+width = 1
+count = 1
+owner = "menu"
+notes = "Cursor-grid descriptor byte4 supplies horizontal spacing;88CB multiplies it by the column. Indexed base only; no disjoint allocation or larger array extent is claimed."
+
+[[location]]
+address = "7E:1503"
+name = "menu_item_cell_height"
+width = 1
+count = 1
+owner = "menu"
+notes = "Cursor-grid descriptor byte5 supplies vertical spacing;88CB multiplies it by the row. Indexed base only; no disjoint allocation or larger array extent is claimed."
+
+[[location]]
+address = "7E:14B1"
+name = "menu_list_second_selection"
+width = 2
+count = 1
+owner = "menu"
+notes = "Second FBE5 selection word while combining or exchanging list entries;A711 initializes it to00FF."
+
+[[location]]
+address = "7E:1513"
+name = "menu_description_id"
+width = 2
+count = 1
+owner = "menu"
+notes = "A711 writes the selected inventory item ID or spell ID with0200 marker beforeFD81."
+
+[[location]]
+address = "7E:14F5"
+name = "menu_secondary_list_columns"
+width = 1
+count = 1
+owner = "menu"
+notes = "9C10 sets this indexed cursor-column field to2 for the two-column spell list;no separate larger array extent is claimed."
+
+[[location]]
+address = "7E:0A8D"
+name = "inventory_packed_items"
+width = 2
+count = 96
+owner = "item"
+notes = "Original96-entry inventory words pack a nine-bit item ID and seven-bit quantity;F057 scans byte offsets00BE down to0000."
+
+[[location]]
+address = "7E:14EE"
+name = "menu_list_marker_row"
+width = 1
+count = 1
+owner = "menu"
+notes = "AD20 andADB4 advance the selected-row marker,hide it past the visible range,and restore it at rows0 or5."
+
+[[location]]
+address = "7E:1532"
+name = "menu_list_window_parameters"
+width = 2
+count = 5
+owner = "menu"
+notes = "8D47 copies list-definition bytes1..5 from86:8D93+X into zero-high words.1530 is the first word;153C reuses the battle allocation for the seventh word."
+
+[[location]]
+address = "7E:0565"
+name = "menu_text_line_width"
+width = 1
+owner = "menu"
+notes = "8878 initializes the line width;8E0F copies it to the remaining-character counter."
+
+[[location]]
+address = "7E:0566"
+name = "menu_text_characters_left"
+width = 1
+owner = "menu"
+notes = "88DA decrements this byte after a glyph;zero advances two tile rows. Original byte underflow is retained."
+
+[[location]]
+address = "7E:0573"
+name = "menu_text_row"
+width = 2
+owner = "menu"
+notes = "8DF9 adds0040 to this word before updating the text cursor;word wrap is original."
+
+[[location]]
+address = "7E:0575"
+name = "menu_text_cursor"
+width = 2
+owner = "menu"
+notes = "String output reloads tile offset X from this word;8DF9 updates it with the next row."
+
+[[location]]
+address = "7E:0578"
+name = "menu_text_raw_tile"
+width = 1
+owner = "menu"
+notes = "Nonzero bypasses multi-row glyph translation for the next tile;8DB3 clears it and8DF9 also clears it."
+
+[[location]]
+address = "7E:1274"
+name = "field_recovery_palette_levels"
+width = 2
+count = 3
+owner = "field"
+notes = "Recovery red,green,blue channel levels;green and blue become the original packed-palette bit positions."
+
+[[location]]
+address = "7E:127A"
+name = "field_recovery_palette_steps"
+width = 2
+count = 3
+owner = "field"
+notes = "Original recovery fade channel steps;green and blue are shifted through live child frames."
+
+[[location]]
+address = "7E:1280"
+name = "field_recovery_palette_delay"
+width = 1
+count = 1
+owner = "field"
+notes = "Recovery palette countdown,reloaded from1281 by the original fade step."
+
+[[location]]
+address = "7E:1281"
+name = "field_recovery_palette_period"
+width = 1
+count = 1
+owner = "field"
+notes = "Recovery palette fade period,initialized to2."
+
+[[location]]
+address = "7E:1282"
+name = "field_recovery_palette_length"
+width = 1
+count = 1
+owner = "field"
+notes = "Recovery palette fade length,initialized to20."
+
+[[location]]
+address = "7E:1283"
+name = "field_recovery_palette_control"
+width = 1
+count = 1
+owner = "field"
+notes = "Original recovery fade mode,initialized to80."
+
+[[location]]
+address = "7E:15B9"
+name = "field_recovery_object_updates"
+width = 1
+count = 1
+owner = "field"
+notes = "Field object update base,indexed across32slots. Recovery writes4;later slots reuse battle cursor allocations."
+
+[[location]]
+address = "7E:1619"
+name = "field_recovery_zoom_limits"
+width = 1
+count = 32
+owner = "field"
+notes = "Field object zoom limits for32slots;recovery writes84 to matching kinds."
+
+[[location]]
+address = "7E:1639"
+name = "field_recovery_spin_rates"
+width = 1
+count = 32
+owner = "field"
+notes = "Field object first spin rates for32slots;recovery copies DP0D."
+
+[[location]]
+address = "7E:1699"
+name = "field_recovery_second_spin_rates"
+width = 1
+count = 32
+owner = "field"
+notes = "Field object second spin rates for32slots;recovery writes21."
+
+[[location]]
+address = "7F:D199"
+name = "field_event_running_bank"
+width = 1
+owner = "field"
+notes = "E8B9 advances this byte when incremented Y is nonnegative, copies it to DB and resets Y to8000. Original bank-byte overflow and mismatched entry banks remain literal."
+
+[[location]]
+address = "7E:11A3"
+name = "capsule_selected_id"
+width = 1
+count = 1
+owner = "party"
+notes = "Selected capsule monster. Saved offsets use its low byte; record lookup preserves the original mask and wrap."
+
+[[location]]
+address = "7E:11A4"
+name = "capsule_selected_form"
+width = 1
+count = 1
+owner = "party"
+notes = "Selected form, added after the five-record monster stride."
+
+[[location]]
+address = "7E:11A5"
+name = "capsule_flag_any"
+width = 1
+count = 1
+owner = "party"
+notes = "C37B clears this byte before the capsule flag list."
+
+[[location]]
+address = "7E:11C2"
+name = "capsule_flag_bytes"
+width = 1
+count = 20
+owner = "party"
+notes = "Twenty flag bytes cleared by C37B, including skill state bytes."
+
+[[location]]
+address = "7E:09C4"
+name = "capsule_record_pointer"
+width = 2
+count = 1
+owner = "party"
+notes = "C38B stores the bank-97 capsule form record pointer here. This work location is reused by other operations."
+
+[[location]]
+address = "7E:09D9"
+name = "capsule_saved_index"
+width = 2
+count = 1
+owner = "party"
+notes = "C3D3 stages the selected low-byte monster index for saved data access."
+
+[[location]]
+address = "7E:09DB"
+name = "capsule_saved_experience_offset"
+width = 2
+count = 1
+owner = "party"
+notes = "Three-byte stride into saved capsule experience."
+
+[[location]]
+address = "7E:09DD"
+name = "capsule_saved_stats_offset"
+width = 2
+count = 1
+owner = "party"
+notes = "Five-byte stride into saved capsule stat increments."
+
+[[location]]
+address = "7E:10DF"
+name = "capsule_work_stats"
+width = 1
+count = 10
+owner = "party"
+notes = "C3F8 clears ten bytes and loads the first five from saved capsule stats. The derived-stat routines consume this work block."
+
+[[location]]
+address = "7E:10ED"
+name = "capsule_work_level"
+width = 1
+count = 1
+owner = "party"
+notes = "Level loaded from the selected capsule saved record."
+
+[[location]]
+address = "7E:113E"
+name = "capsule_level_start_experience"
+width = 3
+count = 1
+owner = "party"
+notes = "Three saved experience bytes loaded by C3F8."
+
+[[location]]
+address = "7F:F1A3"
+name = "capsule_saved_levels"
+width = 1
+count = 7
+owner = "party"
+notes = "One saved level per capsule monster. Original out-of-range indexed accesses are not clamped."
+
+[[location]]
+address = "7F:F1AA"
+name = "capsule_saved_experience"
+width = 3
+count = 7
+owner = "party"
+notes = "Three-byte saved experience per capsule monster."
+
+[[location]]
+address = "7F:F180"
+name = "capsule_saved_stats"
+width = 5
+count = 7
+owner = "party"
+notes = "Five saved stat increments per capsule monster."
+
+[[location]]
+address = "7F:D114"
+name = "field_event_value_variables"
+width = 1
+count = 31
+owner = "field"
+notes = "A0..BE value operands read these31bytes through the original D074+operand address; BF aliases the separately catalogued D133 mode byte."
+
+[[location]]
+address = "7F:D15C"
+name = "field_event_slot_variables"
+width = 1
+count = 32
+owner = "field"
+notes = "Four parameter arrays of eight slots; FB..FE select them, while FF retains the original following-position alias."
+
+[[location]]
+address = "7F:D17C"
+name = "field_event_slot_x"
+width = 1
+count = 8
+owner = "field"
+notes = "X coordinate bytes of the eight event slots."
+
+[[location]]
+address = "7F:D184"
+name = "field_event_slot_y"
+width = 1
+count = 8
+owner = "field"
+notes = "Y coordinate bytes of the eight event slots."
+
+[[location]]
+address = "7F:D1A3"
+name = "field_event_point_x"
+width = 1
+count = 64
+owner = "field"
+notes = "X coordinate bytes of the64 script points; EA09 reads E0..FF as point0..31."
+
+[[location]]
+address = "7F:D1E3"
+name = "field_event_point_y"
+width = 1
+count = 64
+owner = "field"
+notes = "Y coordinate bytes of the64 script points; EA09 reads E0..FF as point0..31."
+
+[[location]]
+address = "7F:D000"
+name = "field_section_records"
+width = 2
+count = 4
+owner = "field"
+notes = "Original section header pointers; EBAA appends records using the D038 byte offset."
+
+[[location]]
+address = "7F:D038"
+name = "field_section_next_slot"
+width = 2
+count = 1
+owner = "field"
+notes = "Byte offset of the next section-table record; original EBAA adds twice the source count."
+
+[[location]]
+address = "7F:D03A"
+name = "field_map_resource_base"
+width = 2
+count = 1
+owner = "field"
+notes = "Map resource base added before and after the relative pointer lookup at ECFE."
+
+[[location]]
+address = "7F:C000"
+name = "field_packed_attributes"
+width = 1
+count = 1
+owner = "field"
+notes = "Base of packed two-bit cell attributes; dynamic extent may alias later original tables."
+
+[[location]]
+address = "7E:05BB"
+name = "field_section_height"
+width = 2
+count = 1
+owner = "field"
+notes = "Active map section height published by EC78; TDC supplies its original high byte."
+
+[[location]]
+address = "7E:09D5"
+name = "capsule_experience_step"
+width = 4
+count = 1
+owner = "party"
+notes = "Four-byte fixed-point level-experience step used by CE52/CEAB."
+
+[[location]]
+address = "7E:1141"
+name = "capsule_level_experience"
+width = 3
+count = 1
+owner = "party"
+notes = "Three-byte level threshold calculated by CE52/CEAB; distinct from level-start experience at113E."
+
+[[location]]
+address = "7F:D197"
+name = "field_event_running_pointer"
+width = 2
+count = 1
+owner = "field"
+notes = "Event instruction position published by E8E2; D199 stores its bank."
+
+[[location]]
+address = "7E:09EA"
+name = "world_map_resource_id"
+width = 1
+count = 1
+owner = "world"
+notes = "Resource row ID multiplied by18 through the original hardware registers at CDF5."
+
+[[location]]
+address = "7E:09EB"
+name = "world_map_resource_table_offset"
+width = 2
+count = 1
+owner = "world"
+notes = "Byte offset of the world-map resource row; existing region-list lookup also reads09EB."
+
+[[location]]
+address = "7F:F8A1"
+name = "field_contact_class"
+width = 1
+count = 1
+owner = "field"
+notes = "Contact classification from the two original facing tables at83B9F6/B9FE."
+
+[[location]]
+address = "7F:F8A4"
+name = "field_contact_resource"
+width = 1
+count = 1
+owner = "field"
+notes = "Selected actor ID minus50, published by83B9EC."
+
+[[location]]
+address = "7E:1104"
+name = "capsule_current_hp"
+width = 2
+count = 1
+owner = "party"
+notes = "HP initialized from the original capsule base HP store atD2B4; derived record offset25."
+
+[[location]]
+address = "7E:1130"
+name = "capsule_base_stat_values"
+width = 2
+count = 7
+owner = "party"
+notes = "Seven word positions beginning at record offset51. D283 writes positions0 and2..6; position1 remains untouched."
+
+[[location]]
+address = "7E:1165"
+name = "capsule_stat_copy_a"
+width = 2
+count = 1
+owner = "party"
+notes = "Low byte of ROM capsule record offset16, zero-extended into the stat work block."
+
+[[location]]
+address = "7E:1167"
+name = "capsule_stat_copy_b"
+width = 2
+count = 1
+owner = "party"
+notes = "Low byte of ROM capsule record offset17, zero-extended into the stat work block."
+
+[[location]]
+address = "7E:1712"
+name = "world_map_row_stage"
+width = 2
+count = 1
+owner = "world"
+notes = "Streamed row source; low14 bits select VRAM."
+
+[[location]]
+address = "7E:1714"
+name = "world_map_column_stage"
+width = 2
+count = 1
+owner = "world"
+notes = "Streamed column VRAM address."
+
+[[location]]
+address = "7E:1716"
+name = "world_map_color_hdma_table"
+width = 2
+count = 1
+owner = "world"
+notes = "Channel4 color HDMA source table."
+
+[[location]]
+address = "7E:16E7"
+name = "world_map_skyline_band_count"
+width = 1
+count = 1
+owner = "world"
+notes = "Number of skyline HDMA bands."
+
+[[location]]
+address = "7E:1701"
+name = "world_map_palette_transfer_mode"
+width = 1
+count = 1
+owner = "world"
+notes = "Palette transfer descriptor mode."
+
+[[location]]
+address = "7E:1702"
+name = "world_map_palette_transfer_length"
+width = 2
+count = 1
+owner = "world"
+notes = "Palette transfer descriptor byte length."
+
+[[location]]
+address = "7E:1704"
+name = "world_map_palette_transfer_source"
+width = 2
+count = 1
+owner = "world"
+notes = "Palette transfer descriptor source offset."
+
+[[location]]
+address = "7E:1706"
+name = "world_map_palette_transfer_bank"
+width = 1
+count = 1
+owner = "world"
+notes = "Palette transfer descriptor source bank."
+
+[[location]]
+address = "7E:1AEF"
+name = "battle_ripple_hdma_mode"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original ripple HDMA mode."
+
+[[location]]
+address = "7E:1AF0"
+name = "battle_ripple_hdma_register"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original ripple HDMA register."
+
+[[location]]
+address = "7E:1AF1"
+name = "battle_ripple_hdma_source"
+width = 2
+count = 1
+owner = "battle"
+notes = "Original ripple HDMA source address."
+
+[[location]]
+address = "7E:1AF3"
+name = "battle_ripple_hdma_source_bank"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original ripple HDMA source bank."
+
+[[location]]
+address = "7E:1B18"
+name = "battle_ripple_row_delay"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original ripple row timing counter."
+
+[[location]]
+address = "7E:1B19"
+name = "unk_7E1B19"
+width = 1
+count = 1
+owner = "battle"
+notes = "Cleared by ripple setup; meaning unresolved."
+
+[[location]]
+address = "7E:1B1A"
+name = "battle_ripple_phase"
+width = 2
+count = 1
+owner = "battle"
+notes = "Setup clears word; row builder advances low byte."
+
+[[location]]
+address = "7E:11A6"
+name = "capsule_forms"
+width = 1
+count = 7
+owner = "party"
+notes = "Original capsule form bytes."
+
+[[location]]
+address = "7E:11AD"
+name = "capsule_menu_items"
+width = 2
+count = 7
+owner = "party"
+notes = "Original selected item words per capsule."
+
+[[location]]
+address = "7E:11BB"
+name = "capsule_form_states"
+width = 1
+count = 7
+owner = "party"
+notes = "Original capsule form and state bytes."
+
+[[location]]
+address = "7E:1552"
+name = "menu_cursor_visible"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original cursor visibility latch."
+
+[[location]]
+address = "7E:1554"
+name = "menu_cursor_timer"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original cursor animation timer."
+
+[[location]]
+address = "7E:1555"
+name = "capsule_menu_form"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original selected capsule form for item cursor."
+
+[[location]]
+address = "7E:1556"
+name = "capsule_menu_item"
+width = 2
+count = 1
+owner = "menu"
+notes = "Original selected capsule item for cursor."
+
+[[location]]
+address = "7E:15F1"
+name = "battle_effect_vertical_offset"
+width = 2
+count = 1
+owner = "battle"
+notes = "Shared signed vertical effect offset."
+
+[[location]]
+address = "7E:13CE"
+name = "battle_effect_special_status"
+width = 1
+count = 1
+owner = "battle"
+notes = "Status byte for special effect target four."
+
+[[location]]
+address = "7E:13A2"
+name = "battle_effect_target_horizontal_motion"
+width = 2
+count = 1
+owner = "battle"
+notes = "Horizontal motion base in thirteen-byte target records."
+
+[[location]]
+address = "7E:13A4"
+name = "battle_effect_target_vertical_motion"
+width = 2
+count = 1
+owner = "battle"
+notes = "Vertical motion base in thirteen-byte target records."
+
+[[location]]
+address = "7E:1B0D"
+name = "battle_circle_hdma_descriptor"
+width = 1
+count = 5
+owner = "battle"
+notes = "Channel-six indirect window-edge descriptor."
+
+[[location]]
+address = "7E:1B47"
+name = "battle_circle_window_enabled"
+width = 1
+count = 1
+owner = "battle"
+notes = "Circle-window enable latch."
+
+[[location]]
+address = "7E:1B49"
+name = "battle_circle_window_state"
+width = 1
+count = 1
+owner = "battle"
+notes = "Circle-window state initialized to eleven."
+
+[[location]]
+address = "7E:1B4A"
+name = "battle_circle_window_radius"
+width = 1
+count = 1
+owner = "battle"
+notes = "Current circle radius."
+
+[[location]]
+address = "7E:1B4B"
+name = "battle_circle_window_previous_radius"
+width = 1
+count = 1
+owner = "battle"
+notes = "Last radius used to build the edge table."
+
+[[location]]
+address = "7E:1B08"
+name = "battle_layer_hdma_descriptor"
+width = 1
+count = 5
+owner = "battle"
+notes = "Channel-five indirect TM/TS descriptor."
+
+[[location]]
+address = "7E:1AF9"
+name = "battle_color_hdma_descriptor"
+width = 1
+count = 5
+owner = "battle"
+notes = "Channel-two indirect CGWSEL/CGADSUB descriptor. Transition modes 13/14 pair this descriptor with the one at 1AF4."
+
+[[location]]
+address = "7E:124E"
+name = "battle_hdma_bottom_color_control"
+width = 2
+count = 1
+owner = "battle"
+notes = "CGWSEL/CGADSUB pair for the last HDMA band."
+
+[[location]]
+address = "7F:FAB7"
+name = "battle_effect_script_enabled"
+width = 1
+count = 1
+owner = "battle"
+notes = "Zero skips the conditional effect script operand."
+
+[[location]]
+address = "7E:1547"
+name = "battle_portrait_poses"
+width = 1
+count = 4
+owner = "battle"
+notes = "Shop phase reuses1547 as quantity,1548 as its limit and1549 as quantity state. DE75 andDEA4 intentionally read the quantity/limit pair as one word; E20C reads only the quantity byte. Current pose byte for each of four party portraits."
+
+[[location]]
+address = "7E:154C"
+name = "battle_capsule_slot_flag"
+width = 1
+count = 1
+owner = "battle"
+notes = "Shop phase: E012 writes mode2 for the first row when flag02 is set, mode1 for other rows, otherwise0. Selected capsule slot plus one; zero skips graphics loading."
+
+[[location]]
+address = "7E:154D"
+name = "battle_capsule_graphics_id"
+width = 1
+count = 1
+owner = "battle"
+notes = "Capsule graphics ID copied from1144 during battle setup. Reused as the item-derived food tier by menu82:C683."
+
+[[location]]
+address = "7E:1300"
+name = "battle_enemy_sprite_group_ids"
+width = 1
+count = 3
+owner = "battle"
+notes = "Three graphics-group IDs searched by85DF35."
+
+[[location]]
+address = "7E:1309"
+name = "battle_enemy_sprite_group_palettes"
+width = 1
+count = 3
+owner = "battle"
+notes = "Palette attributes copied to enemy sprite records."
+
+[[location]]
+address = "7E:130F"
+name = "battle_enemy_sprite_group_tiles"
+width = 1
+count = 3
+owner = "battle"
+notes = "Tile offsets copied to enemy sprite records."
+
+[[location]]
+address = "7E:1315"
+name = "battle_enemy_sprite_group_widths"
+width = 1
+count = 3
+owner = "battle"
+notes = "Graphics-group width bytes copied to sprite records."
+
+[[location]]
+address = "7E:1318"
+name = "battle_enemy_sprite_group_heights"
+width = 1
+count = 3
+owner = "battle"
+notes = "Graphics-group height bytes copied to sprite records."
+
+[[location]]
+address = "7E:131B"
+name = "battle_enemy_sprite_group_attributes"
+width = 1
+count = 3
+owner = "battle"
+notes = "Graphics-group attributes copied to sprite records."
+
+[[location]]
+address = "7E:1327"
+name = "battle_enemy_sprite_record_slots"
+width = 1
+count = 6
+owner = "battle"
+notes = "Sprite-record index assigned to each enemy by85DEDC."
+
+[[location]]
+address = "7E:132D"
+name = "battle_enemy_sprite_x_positions"
+width = 1
+count = 1
+owner = "battle"
+notes = "Six-byte table base; phase storage overlaps actor_sprite_vram_base."
+
+[[location]]
+address = "7E:1333"
+name = "battle_enemy_sprite_y_positions"
+width = 1
+count = 6
+owner = "battle"
+notes = "Six initial enemy sprite Y positions."
+
+[[location]]
+address = "7E:1345"
+name = "battle_enemy_sprite_group_keys"
+width = 1
+count = 6
+owner = "battle"
+notes = "Graphics-group lookup key for each enemy."
+
+[[location]]
+address = "7E:152A"
+name = "battle_enemy_sprite_timers"
+width = 1
+count = 1
+owner = "battle"
+notes = "Six-byte timer table base; phase storage overlaps menu_scroll_range."
+
+[[location]]
+address = "7E:1303"
+name = "battle_enemy_group_graphics"
+width = 1
+count = 3
+owner = "battle"
+notes = "Three graphics IDs; tile allocation also reads stride-four cache records in the shared group storage."
+
+[[location]]
+address = "7E:1306"
+name = "battle_enemy_group_palette_ids"
+width = 1
+count = 3
+owner = "battle"
+notes = "Three palette IDs loaded with the enemy graphics groups."
+
+[[location]]
+address = "7E:1324"
+name = "battle_enemy_palettes_used"
+width = 1
+count = 1
+owner = "battle"
+notes = "Next palette slot in the battle graphics allocator."
+
+[[location]]
+address = "7E:1325"
+name = "battle_enemy_cached_tile_sets"
+width = 1
+count = 1
+owner = "battle"
+notes = "Byte count of cached tile sets; cache scanning wraps its byte index."
+
+[[location]]
+address = "7E:1326"
+name = "battle_enemy_tile_rows_used"
+width = 1
+count = 1
+owner = "battle"
+notes = "Next tile row used by the original enemy tile blit."
+
+[[location]]
+address = "7E:1AF4"
+name = "battle_transition_hdma_control"
+width = 1
+count = 1
+owner = "battle"
+notes = "HDMA transfer control for the battle transition mask."
+
+[[location]]
+address = "7E:1AF5"
+name = "battle_transition_hdma_register"
+width = 1
+count = 1
+owner = "battle"
+notes = "Target register byte2C for the battle transition mask."
+
+[[location]]
+address = "7E:1AF6"
+name = "battle_transition_hdma_source"
+width = 2
+count = 1
+owner = "battle"
+notes = "Original descriptor addressA10D for the battle transition."
+
+[[location]]
+address = "7E:1AF8"
+name = "battle_transition_hdma_source_bank"
+width = 1
+count = 1
+owner = "battle"
+notes = "Bank85 for the original transition descriptor."
+
+[[location]]
+address = "7E:4200"
+name = "battle_transition_mask"
+width = 2
+count = 129
+owner = "battle"
+notes = "129 original1F1F words, changed through native random mask selection. Transition setup also aliases this base as a 224-word reverse index table. 84:9B3E reuses the first four bytes for preview label mask controls."
+
+[[location]]
+address = "7E:134B"
+name = "battle_enemy_group_flags"
+width = 1
+count = 6
+owner = "battle"
+notes = "Per-enemy flag bytes; encounter exit compacts their low bits into the first byte."
+
+[[location]]
+address = "7E:1363"
+name = "battle_submenu_choices"
+width = 1
+count = 1
+owner = "battle"
+notes = "Seven seven-byte submenu-choice records. Table base only; field phases overlap actor_sprite_animation_table."
+
+[[location]]
+address = "7F:F1BF"
+name = "battle_saved_submenu_choices"
+width = 1
+count = 28
+owner = "battle"
+notes = "Seven four-byte records store packed offsets and original submenu bases."
+
+[[location]]
+address = "7F:F756"
+name = "field_encounter_records"
+width = 1
+count = 1
+owner = "field"
+notes = "Ten-byte encounter record table base; byte resource indexing can cross bank7F. Extent unclaimed."
+
+[[location]]
+address = "7F:F65B"
+name = "battle_encounter_write_base"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original encounter output base; saved X plus0100 controls long-bank writes. Extent unclaimed."
+
+[[location]]
+address = "7E:1339"
+name = "battle_enemy_encounter_widths"
+width = 1
+count = 6
+owner = "battle"
+notes = "Six original packed enemy widths used by encounter positioning."
+
+[[location]]
+address = "7E:133F"
+name = "battle_enemy_encounter_heights"
+width = 1
+count = 6
+owner = "battle"
+notes = "Six original packed enemy heights used by encounter positioning."
+
+[[location]]
+address = "7E:154E"
+name = "battle_enemy_initial_count"
+width = 1
+count = 1
+owner = "battle"
+notes = "Enemy count initialized from normal or special encounter records. Reused as the food message selector by menu82:CBD2."
+
+[[location]]
+address = "7E:15FE"
+name = "battle_enemy_remaining_count"
+width = 1
+count = 1
+owner = "battle"
+notes = "Enemy count initialized alongside154E."
+
+[[location]]
+address = "7E:15A7"
+name = "battle_enemy_combined_width"
+width = 1
+count = 1
+owner = "battle"
+notes = "Original sum of enemy widths plus gaps, minus one."
+
+[[location]]
+address = "7E:11E0"
+name = "battle_special_encounter_flags"
+width = 1
+count = 1
+owner = "battle"
+notes = "Byte copied from the special encounter descriptor."
+
+[[location]]
+address = "7E:0A88"
+name = "capsule_character_record"
+width = 2
+count = 1
+owner = "party"
+notes = "Capsule character record pointer; battle results awards capsule experience through it. DA71 includes it after four party pointers."
+
+[[location]]
+address = "7E:1C01"
+name = "battle_status_cache"
+width = 1
+count = 11
+owner = "battle"
+notes = "Five party/capsule status bytes followed by six fixed enemy status bytes from ED51."
+
+[[location]]
+address = "7E:0B76"
+name = "menu_restore_selection_enabled"
+width = 1
+count = 1
+owner = "menu"
+notes = "Nonzero enables 8E:E751 restoration from the bank 7F saved cursor-state records."
+
+[[location]]
+address = "7E:1B03"
+name = "battle_result_color_hdma_descriptor"
+width = 1
+count = 5
+owner = "battle"
+notes = "Result window fixed-source HDMA descriptor: control 1, register 30, bank 85, table A062."
+
+[[location]]
+address = "7E:1B1F"
+name = "battle_result_hdma_request"
+width = 1
+count = 1
+owner = "battle"
+notes = "85:A972 writes FF after configuring result-window HDMA."
+
+[[location]]
+address = "7E:1B20"
+name = "battle_result_scroll_ready"
+width = 1
+count = 1
+owner = "battle"
+notes = "AA3D publishes 1 after filling the 84-word result ripple table. Battle pattern copies publish 1 for offset tables and 4 for forward/backward phase slices. Transition patterns publish one and retain the nine-step phase update."
+
+[[location]]
+address = "7E:1B21"
+name = "battle_result_hdma_channels"
+width = 1
+count = 1
+owner = "battle"
+notes = "85:A972 selects channel mask 0C."
+
+[[location]]
+address = "7E:1B22"
+name = "battle_result_scroll_phase"
+width = 1
+count = 1
+owner = "battle"
+notes = "AA3D reads the ripple phase byte. A972 clears the word, also clearing the adjacent battle_message_scroll_increment."
+
+[[location]]
+address = "7E:09F0"
+name = "save_record_checksum_difference"
+width = 2
+count = 1
+owner = "system"
+notes = "Original checksum difference before restore."
+
+[[location]]
+address = "7E:09FA"
+name = "party_stat_member_index"
+width = 2
+count = 1
+owner = "system"
+notes = "Original member index for stat tables. 81FB1A reuses the low byte as enemy-record index and the high byte as item-drop threshold;85C168 reuses them as slot base and shifting actor bits. Opcode57 also stores its scale factor word here after resolving the actor."
+
+[[location]]
+address = "7E:09FE"
+name = "party_stat_level"
+width = 2
+count = 1
+owner = "system"
+notes = "Original level for base stat tables. 81FB1A clears this word and conditionally writes the nine-bit dropped item plus0200."
+
+[[location]]
+address = "7E:0A1C"
+name = "party_base_stat_work"
+width = 2
+count = 7
+owner = "system"
+notes = "Original base stats or saved stat bonuses."
+
+[[location]]
+address = "7E:0A2A"
+name = "party_level_experience_work"
+width = 1
+count = 3
+owner = "system"
+notes = "Original next-level experience work bytes."
+
+[[location]]
+address = "7E:1523"
+name = "party_equipment_selected_slot"
+width = 2
+count = 1
+owner = "party"
+notes = "F703 stores66+2*(A&FF) as the original selected equipment offset."
+
+[[location]]
+address = "7E:09C0"
+name = "unk_7E09C0"
+width = 1
+owner = "title"
+notes = "Saved cursor row:82:F46C copies14EB,X here;82:F481 restores it."
+
+[[location]]
+address = "7E:09C1"
+name = "unk_7E09C1"
+width = 1
+owner = "title"
+notes = "Saved cursor column:82:F46C copies14D9,X here;82:F481 restores it."
+
+[[location]]
+address = "7E:09C2"
+name = "unk_7E09C2"
+width = 2
+owner = "title"
+notes = "Saved cursor slot word:82:F46C storesX before subtracting the five-slot base;82:F481 reloads it."
+
+[[location]]
+address = "7E:11DF"
+name = "unk_7E11DF"
+width = 1
+owner = "menu"
+notes = "Original save-menu preparation byte; meaning remains neutral."
+
+[[location]]
+address = "7E:1558"
+name = "unk_7E1558"
+width = 1
+owner = "menu"
+notes = "Original save-display style selector; meaning remains neutral."
+
+[[location]]
+address = "7E:155B"
+name = "unk_7E155B"
+width = 1
+owner = "menu"
+notes = "Original save-menu action byte; meaning remains neutral."
+
+[[location]]
+address = "7E:0B54"
+name = "unk_7E0B54"
+width = 1
+owner = "menu"
+notes = "Original save-menu action byte; meaning remains neutral."
+
+[[location]]
+address = "7E:14AD"
+name = "unk_7E14AD"
+width = 2
+count = 1
+owner = "menu"
+notes = "Original name-entry tile cursor; append/remove update its low byte twice."
+
+[[location]]
+address = "7E:93C0"
+name = "unk_7E93C0"
+width = 1
+count = 4312
+owner = "menu"
+notes = "Shop phase reuses93C0..93CB for six source-pointer words,93D0..93DB for their counts, and93E0 onward for transformed item words. Original menu snapshot copied bytewise to data-bank0100..11D7 by82:F682. In the capsule-form scene9CF0 is a48byte cumulative mask and9D20..A91F is its3072byte frame sequence, reusing this and later snapshot/save-preview storage."
+
+[[location]]
+address = "7E:A498"
+name = "unk_7EA498"
+width = 1
+count = 347
+owner = "menu"
+notes = "Original menu snapshot copied bytewise to7F:F080..F1DA by82:F682. Contents remain neutral."
+
+[[location]]
+address = "7E:14DC"
+name = "unk_7E14DC"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original alternate-selection byte cleared by82:F04B; role remains neutral."
+
+[[location]]
+address = "7E:155A"
+name = "unk_7E155A"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original alternate-display byte deciding whether saved buffers are restored."
+
+[[location]]
+name = "unk_7E0B52"
+address = "7E:0B52"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original menu session reset storage; purpose remains neutral."
+
+[[location]]
+name = "unk_7E0B53"
+address = "7E:0B53"
+width = 1
+count = 1
+owner = "menu"
+notes = "Original menu session reset storage; purpose remains neutral."
+
+[[location]]
+name = "unk_7E119D"
+address = "7E:119D"
+width = 1
+count = 6
+owner = "menu"
+notes = "Original menu session reset storage; purpose remains neutral."
+
+[[location]]
+name = "capsule_last_ability_flags"
+address = "7E:11D6"
+width = 2
+count = 1
+owner = "capsule"
+notes = "Final word of the seven Capsule ability masks based at11CA. Earlier words overlap existing capsule_flag_bytes storage; the original20-byte clear ends at11D5."
+
+[[location]]
+name = "unk_7E1562"
+address = "7E:1562"
+width = 1
+count = 1
+owner = "menu"
+notes = "Byte copied from direct-page31 by82E84C before the original selection display. Purpose remains unproven."
+
+[[location]]
+name = "menu_frame_flags"
+address = "7E:0074"
+width = 1
+count = 1
+owner = "menu"
+notes = "Name-entry frame requests; bit08 is set after lower text, insertion and removal updates. Original direct-page access follows live D; the canonical location is74 when D is zero."
+
+[[location]]
+name = "unk_7E156C"
+address = "7E:156C"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:935D tests the pressed-button word14AB against this first mask, returning clear carry on a match before checking156E. Erase selection initializes8080."
+
+[[location]]
+name = "unk_7E156E"
+address = "7E:156E"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:935D tests the pressed-button word14AB against this second mask after156C; a match returns set carry. Erase selection initializes8080."
+
+[[location]]
+address = "7F:D1A0"
+name = "field_object_condition_list_offset"
+width = 2
+count = 1
+owner = "field"
+notes = "80:E844 selects this word from91:B8B5 by map ID;83:86EA uses it as the offset of three-byte conditional object records."
+
+[[location]]
+address = "7E:F028"
+name = "field_pending_object_list_offset"
+width = 2
+count = 1
+owner = "field"
+notes = "80:EA5B indexes three-byte pending object records at7E:F000 with this original word."
+
+[[location]]
+address = "7F:D104"
+name = "unk_7FD104"
+width = 1
+count = 16
+owner = "field"
+notes = "The48-byte clear at83:B581 begins here and overlaps31 value variables plusD133."
+
+[[location]]
+address = "7F:D223"
+name = "field_event_point_copy_x"
+aliases = ["EVENT_POINT_D223"]
+width = 1
+count = 64
+owner = "field"
+notes = "Copied script-point X values; original map reset clears64 entries."
+
+[[location]]
+address = "7F:D263"
+name = "field_event_point_copy_y"
+aliases = ["EVENT_POINT_D263"]
+width = 1
+count = 64
+owner = "field"
+notes = "Copied script-point Y values; original map reset clears64 entries."
+
+[[location]]
+address = "7F:FABA"
+name = "menu_saved_selection_records"
+width = 1
+count = 144
+owner = "menu"
+notes = "Original8E:E6EA clears144 saved cursor-state bytes; the pointer table continues beyond this clear."
+
+[[location]]
+address = "7E:1550"
+name = "menu_character_summary_attribute"
+width = 1
+owner = "menu"
+notes = "Original82:94C0 chooses7,5 or3 from character status and inclusive HP thresholds."
+
+[[location]]
+address = "7E:1273"
+name = "field_event_redraw_flags"
+aliases = ["WRAM_EVENT_REDRAW"]
+width = 1
+owner = "field"
+notes = "Original80:CC26 converts these bits into direct-page tilemap upload requests."
+
+[[location]]
+address = "7E:0735"
+name = "unk_7E0735"
+width = 1
+count = 1
+owner = "field"
+notes = "Original8E:BA81 clears this DB-relative byte after the camera actor."
+
+[[location]]
+address = "7E:09B3"
+name = "unk_7E09B3"
+width = 1
+count = 1
+owner = "field"
+notes = "Original8E:BA81 stores the TDC-derived byte through long bank-zero addressing."
+
+[[location]]
+address = "7F:D0AE"
+name = "unk_7FD0AE"
+width = 1
+count = 1
+owner = "field"
+notes = "Original8E:BA81 stores the TDC-derived byte through long addressing."
+
+[[location]]
+address = "7E:1284"
+name = "field_palette_scale_phase"
+width = 1
+count = 1
+owner = "field"
+notes = "Original palette scale factor, advanced by1282."
+
+[[location]]
+address = "7E:1285"
+name = "field_palette_scale_target"
+width = 1
+count = 1
+owner = "field"
+notes = "Original target factor;80 requests the original palette copy."
+
+[[location]]
+address = "7E:11F2"
+name = "world_map_tile_x"
+width = 2
+count = 1
+owner = "world"
+notes = "Original world-motion service field; caller DB remains observable."
+
+[[location]]
+address = "7E:11F4"
+name = "world_map_tile_y"
+width = 2
+count = 1
+owner = "world"
+notes = "Original world-motion service field; caller DB remains observable."
+
+[[location]]
+address = "7E:11F6"
+name = "world_map_saved_tile_x"
+width = 1
+count = 1
+owner = "world"
+notes = "Original world-motion service field; caller DB remains observable."
+
+[[location]]
+address = "7E:11F7"
+name = "world_map_saved_tile_y"
+width = 1
+count = 1
+owner = "world"
+notes = "Original world-motion service field; caller DB remains observable."
+
+[[location]]
+address = "7E:16CF"
+name = "unk_7E16CF"
+width = 2
+count = 1
+owner = "world"
+notes = "Original world-motion service field; caller DB remains observable."
+
+[[location]]
+address = "7E:1204"
+name = "world_map_view_parameter"
+width = 2
+count = 1
+owner = "world"
+notes = "Original world-view parameter; caller data bank remains observable."
+
+[[location]]
+address = "7E:11FF"
+name = "world_map_view_tilt"
+width = 1
+count = 1
+owner = "world"
+notes = "Original world-view parameter; caller data bank remains observable."
+
+[[location]]
+address = "7E:170F"
+name = "world_map_view_colour_math"
+width = 1
+count = 1
+owner = "world"
+notes = "Original world-view parameter; caller data bank remains observable."
+
+[[location]]
+address = "7E:16D3"
+name = "world_map_view_origin"
+width = 1
+count = 1
+owner = "world"
+notes = "Original world-view parameter; caller data bank remains observable."
+
+[[location]]
+address = "7E:1202"
+name = "world_map_motion_heading"
+width = 2
+count = 1
+owner = "world"
+notes = "Original world object positioning and heading state."
+
+[[location]]
+address = "7E:11E8"
+name = "world_map_position_x_low"
+width = 1
+count = 1
+owner = "world"
+notes = "Original world position low byte; high byte reuses sprite_upload_vram."
+
+[[location]]
+address = "7E:11EA"
+name = "world_map_position_y"
+width = 2
+count = 1
+owner = "world"
+notes = "Original world object positioning and heading state. Battle selection reuses11EB..120E as twelve packed mask/score rows."
+
+[[location]]
+address = "7E:0B61"
+name = "field_value_2b_count"
+width = 2
+count = 1
+owner = "field"
+notes = "Original value2B saturating word count; purpose remains neutral."
+
+[[location]]
+address = "7E:1B12"
+name = "battle_primary_wave_hdma_descriptor"
+width = 1
+count = 5
+owner = "battle"
+notes = "Original channel-seven primary-wave descriptor; control, register, source and bank."
+
+[[location]]
+address = "7F:D4EE"
+name = "field_reward_object"
+width = 1
+owner = "field"
+notes = "Object id shared by the two reward contexts."
+
+[[location]]
+address = "7F:D4EF"
+name = "field_reward_value"
+width = 2
+owner = "field"
+notes = "Reward item/spell value with original flag bits."
+
+[[location]]
+address = "7F:E733"
+name = "collected_reward_flags"
+width = 1
+owner = "field"
+notes = "Eight collected reward bits; reused by Ancient Cave."
+
+[[location]]
+address = "7F:E746"
+name = "object_reward_values"
+width = 2
+count = 8
+owner = "field"
+notes = "Eight reward words; Ancient Cave chest values share this storage."
+
+[[location]]
+address = "7F:E75B"
+name = "special_reward_state"
+width = 2
+aliases = ["CAVE_SCROLL_CHEST_STATE_LONG"]
+owner = "field"
+notes = "Value 002D stores FFFF; reused by cave scroll/chest state."
+
+[[location]]
+address = "7E:D000"
+name = "field_collected_choice_buffer"
+width = 2
+owner = "field"
+notes = "Indexed temporary choice words; aliases the text glyph buffer in another phase."
+
+[[location]]
+address = "7E:0B5F"
+name = "field_claimed_reward_count"
+width = 2
+owner = "field"
+notes = "Saturating word count for non-002B rewards."
+
+[[location]]
+address = "7E:0B6E"
+name = "field_reward_count_a"
+width = 2
+owner = "field"
+notes = "Saturating count selected when reward bit 4000 is set."
+
+[[location]]
+address = "7E:0B70"
+name = "field_reward_count_b"
+width = 2
+owner = "field"
+notes = "Saturating count selected when reward bit 4000 is clear."
+
+[[location]]
+address = "7F:F564"
+name = "battle_party_command_byte_0_long"
+width = 1
+owner = "battle"
+notes = "Command byte 0; the original four slots are twelve bytes apart."
+
+[[location]]
+address = "7F:F570"
+name = "battle_party_command_byte_1_long"
+width = 1
+owner = "battle"
+notes = "Command byte 1; the original four slots are twelve bytes apart."
+
+[[location]]
+address = "7F:F57C"
+name = "battle_party_command_byte_2_long"
+width = 1
+owner = "battle"
+notes = "Command byte 2; the original four slots are twelve bytes apart."
+
+[[location]]
+address = "7F:F588"
+name = "battle_party_command_byte_3_long"
+width = 1
+owner = "battle"
+notes = "Command byte 3; the original four slots are twelve bytes apart."
+
+[[location]]
+address = "7E:15B7"
+name = "battle_party_palette_phase"
+width = 1
+owner = "battle"
+notes = "Palette phase of the original party sprite group."
+
+[[location]]
+address = "7E:15D3"
+name = "battle_party_sprite_rebuild_state"
+width = 1
+owner = "battle"
+notes = "Party sprite rebuild state; this caller writes FF."
+
+[[location]]
+address = "7E:15D4"
+name = "battle_party_oam_cursor"
+width = 2
+owner = "battle"
+notes = "Next party OAM record; original display initialization stores4956."
+
+[[location]]
+address = "7E:15D6"
+name = "battle_party_oam_count"
+width = 1
+owner = "battle"
+notes = "Accumulated party OAM sprite count."
+
+[[location]]
+address = "7E:157F"
+name = "battle_special_party_slot_oam_count"
+width = 1
+owner = "battle"
+notes = "Indexed group count base; wider capacity is not established here."
+
+[[location]]
+address = "7E:1578"
+name = "battle_special_party_slot_oam_total"
+width = 1
+owner = "battle"
+notes = "Indexed group total base; wider capacity is not established here."
+
+[[location]]
+address = "7E:4820"
+name = "battle_special_party_grid_graphics_source"
+width = 1
+count = 96
+owner = "battle"
+notes = "Two identical96-byte source transfers; shared WRAM graphics phase."
+
+[[location]]
+address = "7F:F2FB"
+name = "battle_special_party_grid_graphics_a_long"
+width = 1
+count = 96
+owner = "battle"
+notes = "First96-byte destination written through the WRAM port."
+
+[[location]]
+address = "7F:F27B"
+name = "battle_special_party_grid_graphics_b_long"
+width = 1
+count = 96
+owner = "battle"
+notes = "Second96-byte destination written through the WRAM port."
+
+[[location]]
+address = "7F:D4F6"
+name = "field_selected_direction"
+width = 1
+owner = "field"
+notes = "Direction selected by 83:C161 from the original D-pad table83:D437."
+
+[[location]]
+address = "7E:1272"
+name = "field_facing_change_marker"
+width = 1
+owner = "field"
+notes = "Original83:BE64 writes FF after the facing transition."
+
+[[location]]
+address = "7E:0C1F"
+name = "field_selected_item"
+width = 2
+owner = "field"
+notes = "Original83:C24F reads the selected field-tool ID into the item-record word."
+
+[[location]]
+address = "7E:128A"
+name = "field_leader_tile_height"
+width = 1
+owner = "field"
+notes = "Original83:C40E caches the current leader tile height."
+
+[[location]]
+address = "7E:128B"
+name = "field_facing_tile_height"
+width = 1
+owner = "field"
+notes = "Original83:C40E caches the adjacent tile height."
+
+[[location]]
+address = "7E:128C"
+name = "field_leader_cell_category"
+width = 1
+owner = "field"
+notes = "Original83:C40E caches the current cell category before its comparisons."
+
+[[location]]
+address = "7E:09AB"
+name = "field_interaction_actor_id"
+width = 1
+count = 1
+owner = "field"
+notes = "Actor ID selected by 83BB08;80C1DF uses it to select the 1260 interaction variant. Text speaker actor ID. Text presets BC19..BC31 select0,1,2,3,5,4,6; A06E reads an operand. C1DF uses raw actor lookup to derive the typing sound before opening a window."
+
+[[location]]
+address = "7E:09AC"
+name = "field_interaction_facing_actor_id"
+width = 1
+count = 1
+owner = "field"
+notes = "83BB08 copies the actor ID here before requesting the eight-slot facing group."
+
+[[location]]
+address = "7E:0040"
+name = "nmi_frame_counter"
+width = 2
+owner = "system"
+notes = "Primary NMI counter.82:93C2 waits for the low byte to change at dynamic DP."
+
+[[location]]
+address = "7E:058F"
+name = "sound_deferred_command"
+width = 1
+owner = "system"
+notes = "Deferred driver command;80:93D6 initializes it to FF."
+
+[[location]]
+address = "7E:1216"
+name = "field_last_pending_object"
+width = 2
+owner = "field"
+notes = "83:BE90 preserves the object-record index selected by FB8B."
+
+[[location]]
+address = "7E:1499"
+name = "field_item_choices"
+width = 2
+owner = "field"
+notes = "Indexed word base for C460 choices; overlaps later menu phases."
+
+[[location]]
+address = "7E:171B"
+name = "field_item_count"
+width = 1
+owner = "field"
+notes = "C460 counts owned field-item records."
+
+[[location]]
+address = "7E:171C"
+name = "field_item_active_slot"
+width = 2
+owner = "field"
+notes = "C460 stores the active selection actor index."
+
+[[location]]
+address = "7E:171E"
+name = "field_item_idle_slot"
+width = 2
+owner = "field"
+notes = "C460 stores the idle selection actor index."
+
+[[location]]
+address = "7E:1721"
+name = "field_item_marker_slot"
+width = 2
+owner = "field"
+notes = "C460 stores the marker actor index."
+
+[[location]]
+address = "7E:14F9"
+name = "field_item_second_angle"
+width = 1
+owner = "field"
+notes = "Indexed byte base for the second C460 radial angle."
+
+[[location]]
+address = "7E:1679"
+name = "field_item_second_velocity"
+width = 1
+owner = "field"
+notes = "Indexed byte base for the second C460 radial velocity."
+
+[[location]]
+address = "7F:D0BE"
+name = "field_pending_push_object"
+aliases = ["EVENT_PUSH_OBJECT_INDEX"]
+width = 1
+owner = "field"
+notes = "C01C stores the pending push object index."
+
+[[location]]
+address = "7F:D09D"
+name = "field_last_movement_direction"
+width = 1
+owner = "field"
+notes = "BCC8 records the current movement direction."
+
+[[location]]
+address = "7E:11D8"
+name = "unk_7E11D8"
+width = 1
+owner = "field"
+notes = "C460 sets this byte to one after committing selection. 84:9B3E reuses this byte for the preview red component."
+
+[[location]]
+address = "7E:1719"
+name = "field_item_angle_step"
+width = 1
+owner = "field"
+notes = "C460 sets the radial angle multiplier;836A writes it to M7A."
+
+[[location]]
+address = "7E:171A"
+name = "field_item_selected_index"
+width = 1
+owner = "field"
+notes = "836A moves and wraps the selected radial item index."
+
+[[location]]
+address = "7E:1720"
+name = "field_item_hold_frames"
+width = 1
+owner = "field"
+notes = "836A decrements the outcome hold before closing selection."
+
+[[location]]
+address = "7E:1723"
+name = "field_item_selection_mode"
+width = 1
+owner = "field"
+notes = "836A and863E preserve original selection-mode transitions."
+
+[[location]]
+address = "7E:11E3"
+name = "world_map_move_phase"
+width = 1
+owner = "world"
+notes = "Player-object restoration clears the movement phase."
+
+[[location]]
+address = "7E:11E5"
+name = "world_map_player_object"
+width = 1
+owner = "world"
+notes = "Player-object restoration selects the original player object index."
+
+[[location]]
+address = "7E:1286"
+name = "screen_color_fade_source"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7E:1287"
+name = "screen_color_fade_target"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7E:1288"
+name = "screen_fade_progress"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7E:1289"
+name = "screen_fade_step"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7F:D07F"
+name = "field_shake_amplitude"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7F:D080"
+name = "field_shake_chance"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7F:D081"
+name = "field_screen_offset_x"
+width = 2
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7F:D083"
+name = "field_screen_offset_y"
+width = 2
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7F:D08F"
+name = "field_fade_frames_per_step"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations. Text opcodes58/59 take the low nibble from their parameter."
+
+[[location]]
+address = "7F:D090"
+name = "field_fade_brightness_step"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations. Text opcodes58/59 take the high nibble from the same parameter."
+
+[[location]]
+address = "7F:D091"
+name = "field_fade_brightness"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations. Text opcode58 starts at15; opcode59 starts at0."
+
+[[location]]
+address = "7F:D092"
+name = "field_fade_frame_counter"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations. Text opcodes58/59 clear this byte when starting the fade."
+
+[[location]]
+address = "7F:D094"
+name = "field_fixed_color_step_timer"
+width = 1
+owner = "field"
+notes = "Original screen-effect state shared by field and palette operations."
+
+[[location]]
+address = "7E:09E6"
+name = "world_map_last_region_tile"
+width = 1
+count = 2
+stride = 1
+owner = "world"
+notes = "Previous region tile X/Y bytes copied from11F2/11F4 by86:9E4F before the saved-stack transition. Text opcode A9 aliases this pair for first operands0/1, clearing the second byte."
+
+[[location]]
+address = "7E:09E8"
+name = "world_map_region_saved_stack"
+width = 2
+owner = "world"
+notes = "Saved world-loop stack restored by86:9E4F before PLB/PLP/RTL; this exits the active region caller."
+
+[[location]]
+address = "7E:09ED"
+name = "world_map_current_region_id"
+width = 1
+owner = "world"
+notes = "Current region ID in86:9E4F; negative selects initial recording, carry from search selects zero, changed ID starts a destination transition."
+
+[[location]]
+address = "7E:1710"
+name = "unk_7E1710"
+width = 1
+owner = "world"
+notes = "World loop combines this byte with $7E:1711 before updating the plane. Cleared by scene reset; precise meaning remains unknown."
+
+[[location]]
+address = "7E:1711"
+name = "unk_7E1711"
+width = 1
+owner = "world"
+notes = "World loop combines this byte with $7E:1710 before updating the plane. Cleared by scene reset; precise meaning remains unknown."
+
+[[location]]
+address = "7E:0B63"
+name = "unk_7E0B63"
+width = 2
+owner = "field"
+notes = "Incremented with sixteen-bit saturation by83:84E1;precise counter meaning remains unknown."
+
+[[location]]
+address = "7E:05A8"
+name = "unk_7E05A8"
+width = 1
+owner = "field"
+notes = "Cleared with05A9 before83:8000 jumps to the existing B18E session sibling;precise role remains unknown."
+
+[[location]]
+address = "7E:05A9"
+name = "unk_7E05A9"
+width = 1
+owner = "field"
+notes = "Cleared with05A8 before83:8000 jumps to the existing B18E session sibling;precise role remains unknown."
+
+[[location]]
+address = "7F:F1DB"
+name = "unk_7FF1DB"
+width = 1
+owner = "battle"
+notes = "Palette source base read by81:B444;85:EAEF copies512 CGRAM bytes here. Base only:shared storage overlaps phase-specific F27B/F2FB graphics."
+
+[[location]]
+address = "7E:057D"
+name = "ram_block_move_opcode"
+width = 1
+owner = "system"
+notes = "RAM block-move instruction opcode, initialized to MVN by80:80E1."
+
+[[location]]
+address = "7E:057E"
+name = "ram_block_move_destination"
+width = 1
+owner = "system"
+notes = "Destination bank operand of the RAM block-move instruction."
+
+[[location]]
+address = "7E:057F"
+name = "ram_block_move_source"
+width = 1
+owner = "system"
+notes = "Source bank operand of the RAM block-move instruction."
+
+[[location]]
+address = "7E:0580"
+name = "ram_block_move_return"
+width = 1
+owner = "system"
+notes = "RTS opcode following the RAM block-move instruction."
+
+[[location]]
+address = "7E:1312"
+name = "battle_enemy_group_tile_counts"
+width = 1
+count = 3
+owner = "battle"
+notes = "Three tile counts from multiplied rounded group widths and heights;written by85:DF44."
+
+[[location]]
+address = "7E:00B2"
+name = "battle_preview_record_pointer"
+width = 2
+owner = "battle"
+notes = "Record pointer written bank-relative by84:9D2C;81:FC0B consumes DP B2 with DP0."
+
+[[location]]
+address = "7E:0A38"
+name = "battle_preview_sprite_id"
+width = 1
+owner = "battle"
+notes = "ROM-selected sprite ID retained across preview record initialization. During menu use,82:95FA reads a word at this base plus three times the member index for effect digits."
+
+[[location]]
+address = "7E:11DC"
+name = "battle_preview_sprite_selection"
+width = 1
+owner = "battle"
+notes = "Index into84:9E4D;the original preview controller wraps at205 entries."
+
+[[location]]
+address = "7E:11DB"
+name = "battle_preview_background_selection"
+width = 1
+owner = "battle"
+notes = "Requested preview background;84:9CD4 compares it with active11E1."
+
+[[location]]
+address = "7E:11DA"
+name = "battle_preview_color_blue"
+width = 1
+owner = "battle"
+notes = "Preview blue component,clamped to five bits by its input control;world-map plane refresh reuses this byte."
+
+[[location]]
+address = "7F:F21D"
+name = "battle_preview_color_palette"
+width = 2
+owner = "battle"
+notes = "Preview color33 in palette staging;84:9B3E writes the same word toCGRAM shadow color33."
+
+[[location]]
+address = "7E:15BA"
+name = "title_object_record_pointer"
+width = 2
+owner = "title"
+notes = "Current title-object pointer;86:8655 loads its destination through the live data bank, observed7E."
+
+[[location]]
+address = "7E:C448"
+name = "title_sprite_pool"
+width = 13
+count = 75
+owner = "title"
+notes = "Title sprite records;active byte is offset1. 86:8637 scans through the live data bank, observed7E."
+
+[[location]]
+address = "7E:15BC"
+name = "title_sprite_record_pointer"
+width = 2
+owner = "title"
+notes = "Current title sprite pointer; 86:8513/866A use the live data bank, observed7E."
+
+[[location]]
+address = "7E:15BE"
+name = "title_particle_pool_pointer"
+width = 2
+owner = "title"
+notes = "Current title particle-pool pointer;86:85C2 uses the live data bank, observed7E."
+
+[[location]]
+address = "7E:126F"
+name = "text_pause_elapsed"
+width = 1
+owner = "text"
+notes = "80:9E0B resets this frame counter for an inline pause; 9E3C increments it until it exceeds ten times the operand low seven bits, with original byte wrap."
+
+[[location]]
+address = "7E:0B59"
+name = "party_recovery_count"
+width = 2
+owner = "party"
+notes = "81:F5BD restores eligible party records and increments this counter, saturating at FFFF."
+
+[[location]]
+address = "7E:0B6A"
+name = "ancient_cave_entry_count"
+width = 2
+owner = "cave"
+notes = "84:878A increments this counter at Cave entry, saturating at FFFF."
+
+[[location]]
+address = "7F:E75D"
+name = "cave_unk_e75d"
+width = 1
+count = 3
+owner = "cave"
+notes = "84:878A clears these three bytes individually before carrying blue items; further meanings unproven."
+
+[[location]]
+address = "7F:D0C2"
+name = "scene_reload_unk_d0c2"
+width = 1
+count = 2
+owner = "field"
+notes = "80:A350 writes FF separately to both bytes before reloading the map; further meaning unproven."
+
+[[location]]
+address = "7E:11E2"
+name = "world_map_resource_dirty"
+width = 1
+owner = "world"
+notes = "World resource-load state.86:AEB1 andD34A clear it after selecting/loading resources; existing world callers use it as a dirty flag."
+
+[[location]]
+address = "7E:1E50"
+name = "world_scene_window_record_storage"
+width = 1
+count = 114
+owner = "world"
+notes = "86:C582 clears two aliased six-record tables:6-byte records at1E50 and15-byte records at1E68. The long table clears words0A/0C;the short table clears02/04."
+
+[[location]]
+address = "7E:1467"
+name = "world_scene_sprite_index"
+width = 2
+count = 1
+owner = "world"
+notes = "86:E84F resets the shared world OAM index before initializing sixteen entries.86:E5BB and related sprite builders also use this word."
+
+[[location]]
+address = "7E:1EC2"
+name = "world_scene_sprite_record_storage"
+width = 1
+count = 96
+owner = "world"
+notes = "86:E84F clears two adjacent eight-record groups viaE8B5.Each six-byte record clears words0/2 and sets byte5 toFF;byte4 remains unchanged."
+
+[[location]]
+address = "7E:1219"
+name = "world_scene_unk_1219"
+width = 1
+count = 1
+owner = "world"
+notes = "86:E84F subtracts this byte from1211,adds40 and writes scene parameter1237.Purpose remains neutral."
+
+[[location]]
+address = "7E:15B8"
+name = "title_animation_frame"
+width = 1
+count = 1
+owner = "title"
+aliases = ["WRAM_SELECT_SCREEN_VRAM_OFFSET"]
+notes = "86:8695 advances this byte as the tile animation frame.86:8784 initializes it to20;86:87E0 reads its low byte as a VRAM destination offset added to1800.The high byte at15B9 is masked away in that NMI path."
+
+[[location]]
+address = "7E:09F4"
+name = "battle_action_work_byte"
+width = 1
+count = 1
+owner = "battle"
+notes = "Shared transient byte:81F114 quantity work;85CE21 action stage byte. Its original reuse is preserved. Battle selection uses09F4/09F5 together as a temporary reference score.81:E7A6/E7D2 reuse the word as a tilemap row pointer."
+
+[[location]]
+address = "7E:09FC"
+name = "battle_action_bias"
+width = 1
+count = 1
+owner = "battle"
+notes = "85D025 forms an eight-bit action bias here before copying its zero-extended value intoF452. 81FB1A also uses this address and its next byte as a packed item-drop descriptor. Script opcode57 stores a word-sized actor-record match here."
+
+[[location]]
+address = "7E:13DB"
+name = "battle_enemy_sprite_flags"
+width = 1
+count = 1
+owner = "battle"
+notes = "85:948C clears bit80 in six enemy-sprite flag bytes atstride15 when the corresponding enemy record has bit04. Base marker only; context reuses sprite storage. E5C2 uses offset2 at stride15 as enemy palette/flash state."
+
+[[location]]
+address = "7F:F4D6"
+name = "battle_action_saved_target_word"
+width = 2
+count = 1
+owner = "battle"
+notes = "85CF68 copies this word into the target word atF450 before collecting action adjustments."
+
+[[location]]
+address = "7F:F4D8"
+name = "battle_action_initial_target_mask"
+width = 1
+count = 1
+owner = "battle"
+notes = "85CE6F counts bits0..5 and visits each set target bit from this mask; bit7 is retained separately."
+
+[[location]]
+address = "7F:F4E2"
+name = "battle_action_result_flags"
+width = 2
+count = 1
+owner = "battle"
+notes = "85CE21 tests bit02 then writes00C3 before conditional action processing."
+
+[[location]]
+address = "7F:F5EE"
+name = "battle_action_result_buffer"
+width = 30
+count = 1
+owner = "battle"
+notes = "85D94F assembles this30-byte result buffer then copies it through the WRAM port whenF450 is nonzero."
+
+[[location]]
+address = "7F:F60C"
+name = "battle_action_result_records"
+width = 1
+count = 1
+owner = "battle"
+notes = "Base marker:85CE21 clears014Abytes;85CF68 visits11records ofstride1E throughF755. Storage overlaps the existing F65B encounter marker; this location does not declare a disjoint allocation."
+
+[[location]]
+address = "7E:0A05"
+name = "battle_action_target_count"
+width = 1
+count = 1
+owner = "battle"
+notes = "85CE6F stores the six-bit target count before action dispatch."
+
+[[location]]
+address = "7E:0A2D"
+name = "battle_dispatch_target_count"
+width = 1
+count = 1
+owner = "battle"
+notes = "85CE6F passes the target count to85D0CD; the dispatcher reuses this byte for its action outcome."
+
+[[location]]
+address = "7E:0A2E"
+name = "battle_applied_hp_change"
+width = 2
+count = 1
+owner = "battle"
+notes = "85D0CD records the requested scaled HP change before clamping the actor value."
+
+[[location]]
+address = "7E:0A30"
+name = "battle_applied_mp_change"
+width = 2
+count = 1
+owner = "battle"
+notes = "85D0CD records the requested scaled MP change before clamping the actor value."
+
+[[location]]
+address = "7E:0A35"
+name = "battle_added_status"
+width = 1
+count = 1
+owner = "battle"
+notes = "85D0CD records newly added status bits; lethal HP loss also sets bit04."
+
+[[location]]
+address = "7E:0A36"
+name = "battle_removed_status"
+width = 1
+count = 1
+owner = "battle"
+notes = "85D0CD records removed status bits before writing the actor status."
+
+[[location]]
+address = "7E:1351"
+name = "battle_enemy_auxiliary_flags"
+width = 1
+count = 6
+owner = "battle"
+notes = "Six trailing enemy display bytes;85:E174 reorders them with the other seven arrays."
+
+[[location]]
+address = "7E:14BC"
+name = "battle_enemy_auxiliary_records"
+width = 1
+count = 1
+owner = "battle"
+notes = "Base of six seven-byte enemy records reordered by85:E174 through the live multiplier. Phase-dependent span overlaps separately named menu fields; no disjoint allocation claimed."
+
+[[location]]
+address = "7F:F5A6"
+name = "battle_enemy_action_records"
+width = 1
+count = 72
+owner = "battle"
+notes = "Six twelve-byte enemy action records;85:E174 reorders records and remaps their two target masks."
+
+[[location]]
+address = "7E:A5F3"
+name = "save_menu_slot_previews"
+width = 1
+count = 72
+owner = "menu"
+notes = "Four18-byte save/load previews built by82:F20A/F22B and drawn byF2CE/F2FE. Each holds count0,animation IDs7..10,display levels11..14 and control bytes15..17. This begins immediately after the existing347-byteA498 snapshot. Other bytes remain neutral."
+
+[[location]]
+address = "7E:151B"
+name = "menu_spell_member"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:B60A changes the low byte with party-count wrap,then stores the zero-extended slot here and in14B3.82:B5ED publishes it throughDP22 to9971."
+
+[[location]]
+address = "7E:151D"
+name = "menu_spell_member_mp"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:B5ED copies the selected character-record word atoffset13 before advancing DP2A by96 to the36-byte spell list. Spell-row affordability reads this word."
+
+[[location]]
+address = "7E:0A03"
+name = "menu_spell_list_id"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:B60A loads this byte from8E:D8BB using14B3 after choosing a spell-list member. Retains the original table-derived byte independently of the party slot."
+
+[[location]]
+address = "7E:0A04"
+name = "menu_effect_target_mask"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:B564 folds four live target-marker bytes into this byte. Item/spell-use owners clear it before selecting targets and restoreFF on cleanup;effect children consume the live value."
+
+[[location]]
+address = "7E:0A62"
+name = "menu_effect_kind"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:95BF reads this kind byte to select the ROM label animation and copies it to151F."
+
+[[location]]
+address = "7E:151F"
+name = "menu_effect_kind_copy"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:95BF copies the effect kind into the low byte and clears the high byte;95FA chooses digits,blank digits or target removal from it."
+
+[[location]]
+address = "7E:1521"
+name = "menu_effect_label_animation"
+width = 2
+count = 1
+owner = "menu"
+notes = "82:95BF loads the low byte from829794 using the effect kind and clears the high byte;96BE selects it for five label sprites per target."
+
+[[location]]
+address = "7E:0A0F"
+name = "menu_spell_mp_cost"
+width = 2
+count = 1
+owner = "menu"
+notes = "81F34D writes the spell-record cost byte and clears the high byte before its MP comparison;81F3BC subtracts only the low byte.81F2E7 writes only the low byte."
+
+[[location]]
+address = "7E:0A37"
+name = "menu_member_effect_results"
+width = 1
+count = 1
+owner = "menu"
+notes = "85CD10 writes four three-byte kind/value records for82:95BF and95FA. The value word of member0 is the existing0A38 battle-preview marker;storage is intentionally phase-dependent,not disjoint."
+
+[[location]]
+address = "7E:09F6"
+name = "menu_effect_negative_stats"
+width = 2
+count = 1
+owner = "menu"
+notes = "85D82C clears this word;85D8A1 sets bits for negative action changes,then copies the low byte to09FB."
+
+[[location]]
+address = "7E:09F8"
+name = "menu_effect_stat_bit"
+width = 2
+count = 1
+owner = "menu"
+notes = "85D82C starts at one;85D8A1 shifts this live word after each of seven requested stat changes."
+
+[[location]]
+address = "7E:0A00"
+name = "menu_effect_requested_statuses"
+width = 2
+count = 1
+owner = "menu"
+notes = "85D82C rotates sixteen original action status-byte tests into this word and inverts it;85D7CE intersects it with the live target status masks."
+
+[[location]]
+address = "7E:09AF"
+name = "menu_glyph_character"
+width = 1
+count = 1
+owner = "menu"
+notes = "829073 writes the original glyph code;8290F6 writes a blank word spanning09AF/09B0 before80C7C2."
+
+[[location]]
+address = "7E:09B0"
+name = "menu_glyph_attribute"
+width = 1
+count = 1
+owner = "menu"
+notes = "829073 decodes original control bytes5..7 and15 into this live glyph attribute."
+
+[[location]]
+address = "7E:1525"
+name = "menu_equipment_attributes"
+width = 1
+count = 5
+owner = "menu"
+notes = "82F9C9 writes5 or7 for each of six original equipment slots. The last byte intentionally aliases the existing battle sprite timer storage in another scene."
+
+[[location]]
+address = "7E:09CB"
+name = "menu_destination_word"
+width = 2
+count = 1
+owner = "menu"
+notes = "82AF8E copies the original selected warp record word from7E9400 here. Its component meaning is not assumed."
+
+[[location]]
+address = "7E:1511"
+name = "menu_description_layout"
+width = 2
+count = 1
+owner = "menu"
+notes = "FD81 stores the requested layout word;FDEC uses its low byte with the original two-word inline table,without clamping raw selectors."
+
+[[location]]
+address = "7E:1515"
+name = "menu_description_text_modes"
+width = 2
+count = 1
+owner = "menu"
+notes = "FD81 stores the input Y word. The low byte selects93F6 display text while open;the high byte selects it after closing."
+
+[[location]]
+address = "7E:1517"
+name = "menu_description_record_kind"
+width = 2
+count = 1
+owner = "menu"
+notes = "FEC8 writes0 for item and1 for spell. FEFE writes2 for the secondary description and FF99 tests this original word."
+
+[[location]]
+address = "7E:1519"
+name = "menu_description_secondary_id"
+width = 2
+count = 1
+owner = "menu"
+notes = "FEC8 copies item record word0BAB here;FEFE uses the original848F10 pointer table and message ID300+value. Its record interpretation is retained."
+
+[[location]]
+address = "7E:154F"
+name = "capsule_food_amount"
+width = 1
+count = 1
+owner = "party"
+notes = "Food units consumed by82:CB10/CBAF. Particle count scales and wraps this byte before its original cap; the meter check compares exactly32."
+
+[[location]]
+address = "7E:1551"
+name = "capsule_panel_control"
+width = 1
+count = 1
+owner = "party"
+notes = "Menu82:C85A writes6 before setting the tile upload requests in DP73/74. Broader use remains unknown."
+
+[[location]]
+address = "7E:A920"
+name = "capsule_form_effect_records"
+width = 1
+count = 32
+owner = "party"
+notes = "Eight four-byte records cleared to0,0,0,18 by82:D4EE. They begin immediately after the form-mask sequence;D577 and its children animate them."
+
+[[location]]
+address = "7E:1583"
+name = "capsule_form_effect_sign_work"
+width = 2
+count = 1
+owner = "party"
+notes = "D62F rolls each trig sign into the low byte;D68C then shifts the full original word and conditionally negates the unaligned product word1575. The adjacent byte participates."
+
+[[location]]
+address = "7E:0B55"
+name = "menu_exchange_balance"
+width = 3
+count = 1
+owner = "menu"
+notes = "Original secondary shop balance. 9867 credits and conditionally caps its wrapped24-bit sum at98967F;989D spends and98B5 compares. Currency identity remains unclaimed."
+
+[[location]]
+address = "7E:09BD"
+name = "menu_exchange_price"
+width = 3
+count = 1
+owner = "menu"
+notes = "Original secondary shop price/product. E0A9 writes two product bytes plus one high byte;98C7 also builds it using hardware times200. Existing primary purchase price09BA stays separate."
+
+[[location]]
+address = "7E:154B"
+name = "menu_shop_stock_limit"
+width = 1
+count = 1
+owner = "menu"
+notes = "D7BC stores the FC7D packed owned-count nibble as a word here; its high byte aliases154C purchase mode. The quantity bound and zero test use only the low byte. The symbol describes its use as a bound, not proven merchant inventory."
+
+[[location]]
+address = "7F:FB4A"
+name = "menu_selection_scratch"
+width = 1
+count = 72
+owner = "menu"
+notes = "Separate 72-byte buffer cleared by8E:E700 from shop82:DA94. Adjacent saved-selection records end atFB49; scratch contents are not assigned a stronger meaning."
+
+[[location]]
+address = "7E:14DD"
+name = "unk_7E14DD"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:B7B2 clears this byte while opening equipment selection; precise role remains neutral."
+
+[[location]]
+address = "7E:14EF"
+name = "unk_7E14EF"
+width = 1
+count = 1
+owner = "menu"
+notes = "82:B7B2 clears this byte while opening equipment selection; adjacent14EE is the list marker row."
+
+[[location]]
+address = "7F:F8A5"
+name = "battle_script_unk_f8a5"
+width = 1
+count = 1
+owner = "battle"
+notes = "Script opcode5B stores the direct-page low byte here. Its precise purpose remains neutral."
+
+[[location]]
+address = "7F:FAA6"
+name = "battle_stat_transfer"
+width = 2
+count = 3
+owner = "battle"
+notes = "Script group-stat helpers C1C7/C23F share value, stat offset and battler mask words. The index word becomes its ROM-resolved record offset."
+
+[[location]]
+address = "7E:0A4B"
+name = "battle_script_context_stack_index"
+width = 2
+count = 1
+owner = "battle"
+notes = "81A79E initializes this index to0100. C28F saves four context words and two bank bytes downward; C2C9 restores them. Original sixteen-bit index wrap remains."
+
+[[location]]
+address = "7F:F986"
+name = "battle_script_context_stack"
+width = 1
+count = 256
+owner = "battle"
+notes = "Normal context reserve F986..FA85 follows the0100 initialization at81A79E. This describes storage, not a runtime bound: original underflow and long-indexed bank carry remain possible."
+
+[[location]]
+address = "7E:12E3"
+name = "battle_nmi_callback_selectors"
+width = 1
+count = 8
+stride = 2
+owner = "battle"
+notes = "85:8E7C reads low-byte selectors; negative ends the list. 81:8606 fills all16 bytes FF. No valid nonnegative gameplay entry observed."
+
+[[location]]
+address = "7E:7036"
+name = "card_game_deck"
+width = 2
+count = 52
+owner = "menu"
+notes = "Four suits of thirteen rank/suit words. B4A7 fills these; B4D9 swaps entries."
+
+[[location]]
+address = "7E:709E"
+name = "card_game_hands"
+width = 2
+count = 20
+owner = "menu"
+notes = "Four five-card hands, ten bytes apart. Original shuffle clears eighty bytes across adjacent workspaces."
+
+[[location]]
+address = "7E:70C6"
+name = "card_game_hand_counts"
+width = 2
+count = 4
+owner = "menu"
+notes = "Number of cards dealt to each hand. Original indices are not clamped."
+
+[[location]]
+address = "7E:70CE"
+name = "card_game_hand_totals"
+width = 2
+count = 4
+owner = "menu"
+notes = "Controller stores AE5E point totals here before AB61 classification."
+
+[[location]]
+address = "7E:70D8"
+name = "card_game_score_work"
+width = 1
+count = 5
+owner = "menu"
+notes = "AE5E sorts capped rank bytes here and mutates them during ace scoring."
+
+[[location]]
+address = "7E:70DD"
+name = "card_game_rank_work"
+width = 2
+count = 5
+owner = "menu"
+notes = "AB61 copies and sorts five rank/suit words before special-hand classification."
+
+[[location]]
+address = "7E:69DC"
+name = "card_game_stake"
+aliases = ["card_game_round"]
+width = 2
+count = 1
+owner = "menu"
+notes = "Selected stake: B4A7 initializes one, AC66 updates it and AD9D scales it for payout. Older round label was premature."
+
+[[location]]
+address = "7E:70E7"
+name = "card_game_hand_ranks"
+width = 2
+count = 4
+owner = "menu"
+notes = "A705 stores reference hand rank followed by three competing ranks."
+
+[[location]]
+address = "7E:7107"
+name = "card_game_hand_wins"
+width = 2
+count = 4
+owner = "menu"
+notes = "A705 clears and increments three hand comparison outcomes."
+
+[[location]]
+address = "7E:7133"
+name = "card_game_replay_cursor"
+width = 2
+count = 2
+owner = "menu"
+notes = "A705 supplies cursor origin and spacing; AB23 loads them."
+
+[[location]]
+address = "7E:6010"
+name = "special_menu_window_depth"
+width = 2
+count = 1
+owner = "menu"
+notes = "A2B3 adds a window record; A39B removes one. A705 clears the depth."
+
+[[location]]
+address = "7E:6012"
+name = "special_menu_window_state"
+width = 2
+count = 1
+owner = "menu"
+notes = "A705 clears the style selector. A2B3 selects ten border tiles per style."
+
+[[location]]
+address = "7E:6016"
+name = "special_menu_window_parameters"
+width = 2
+count = 4
+owner = "menu"
+notes = "AAB5 and A705 set left, top, width and height for A2B3."
+
+[[location]]
+address = "7E:601E"
+name = "special_menu_window_style"
+width = 2
+count = 1
+owner = "menu"
+notes = "Legacy name; A2B3 advances the saved-tile cursor and A39B restores it."
+
+[[location]]
+address = "7E:685E"
+name = "special_menu_cursor_depth"
+width = 2
+count = 1
+owner = "menu"
+notes = "A02A and A0DA push and pop the active cursor definition."
+
+[[location]]
+address = "7E:68D8"
+name = "special_menu_cursor_definition"
+width = 1
+count = 16
+owner = "menu"
+notes = "A000 copies this fixed header, followed by variable selection data. A705 writes header bytes at68E4/68E6."
+
+[[location]]
+address = "7E:689C"
+name = "special_menu_cursor_selections"
+width = 2
+count = 1
+owner = "menu"
+notes = "A02A clears the indexed selection. AB23 reads its low byte after cursor removal."
+
+[[location]]
+address = "7E:69D8"
+name = "special_menu_cursor_oam"
+width = 2
+count = 2
+owner = "menu"
+notes = "AB23 sets both words to01FC before creating its replay cursor."
+
+[[location]]
+address = "7E:69DE"
+name = "card_game_stake_limit"
+width = 2
+count = 1
+owner = "menu"
+notes = "AC66 sets the maximum99; C350 adjusts the pending stake using its low byte."
+
+[[location]]
+address = "7E:69E0"
+name = "card_game_reserved_stake"
+width = 2
+count = 1
+owner = "menu"
+notes = "AC66 tracks the previous pending stake while debiting or refunding the balance."
+
+[[location]]
+address = "7E:710F"
+name = "card_game_accepted_stake"
+width = 2
+count = 4
+owner = "menu"
+notes = "AC66 copies the confirmed stake here before closing the selection."
+
+[[location]]
+address = "7E:6002"
+name = "special_menu_scene_state"
+width = 2
+count = 1
+owner = "menu"
+notes = "B57F clears this word through an explicit7E long address after fade-in."
+
+[[location]]
+address = "7E:7006"
+name = "card_game_tile_buffer"
+width = 2
+count = 24
+owner = "menu"
+notes = "B2BC constructs the six-by-four card tile buffer; B387 copies it to tilemap and B429 emits its sprite tiles. Live DB addressing remains. Ends immediately before the deck. Treat OAM as shared field_oam_low_buffer storage. EC4F and F78F reuse wider symbol lists through7123 and7103 respectively;this count describes the card context."
+
+[[location]]
+address = "7E:7000"
+name = "card_game_opening_choices"
+width = 2
+count = 3
+owner = "menu"
+notes = "B027 marks three opening cards available, clears the selected and randomly assigned entries, then consumes the last entry with a signed word decrement. Original searches remain unchecked and bank-relative."
+
+[[location]]
+address = "7E:7119"
+name = "poker_opponent_indices"
+width = 2
+count = 3
+owner = "menu"
+notes = "B827 initializes the three opponent indices to0,1,2."
+
+[[location]]
+address = "7E:7121"
+name = "poker_opponent_values"
+width = 2
+count = 3
+owner = "menu"
+notes = "B827 initializes these three opponent words to50,40,30."
+
+[[location]]
+address = "7E:7127"
+name = "poker_round_stake"
+width = 2
+count = 4
+owner = "menu"
+notes = "B827 clears the round accumulator. BD83/BF0B also address four per-seat words from this base; preserve overlapping original storage and live DB."
+
+[[location]]
+address = "7E:712F"
+name = "poker_action_state"
+width = 2
+count = 1
+owner = "menu"
+notes = "B827 clears this word before each betting round; child routines own further meaning."
+
+[[location]]
+address = "7E:7131"
+name = "poker_marker_timer"
+width = 2
+count = 1
+owner = "menu"
+notes = "C64B counts down from ten before advancing marker tiles3504..3507."
+
+[[location]]
+address = "7E:713D"
+name = "poker_rounds_remaining"
+width = 2
+count = 1
+owner = "menu"
+notes = "C69C initializes three; B827 decrements after each active-hand deal. Card-table DC87 reuses the preceding byte and this first byte as its713C layout word."
+
+[[location]]
+address = "7E:713F"
+name = "poker_round_status"
+width = 2
+count = 1
+owner = "menu"
+notes = "C69C clears this word; B827 skips remaining card rounds when it equals three. Card-table sessions reuse three words at7140,including its high byte and the rank workspace."
+
+[[location]]
+address = "7E:714B"
+name = "poker_carryover"
+width = 2
+count = 1
+owner = "menu"
+notes = "B827 carries a tied pot forward, caps it at60000 and includes it in later payouts."
+
+[[location]]
+address = "7E:70EF"
+name = "poker_rank_values"
+width = 2
+count = 4
+owner = "menu"
+notes = "Rank comparison words. Original C521/C556 store and C54B read the FIRST word without X; keep this original cross-seat behavior."
+
+[[location]]
+address = "7E:70F7"
+name = "poker_rank_display_rows"
+width = 2
+count = 4
+owner = "menu"
+notes = "Repeated-card totals during measurement, then result-window row counts after BB2F classification."
+
+[[location]]
+address = "7E:70FF"
+name = "poker_visible_card_counts"
+width = 2
+count = 4
+owner = "menu"
+notes = "C3B4 stores dealt counts, optionally minus a hidden card selected by11/24 direct-page context."
+
+[[location]]
+address = "7E:7141"
+name = "poker_rank_order"
+width = 2
+count = 4
+owner = "menu"
+notes = "BBF1 initializes seat indices0..3 and swaps them alongside rank/value arrays during destructive signed sorting. Card-table DC87 scans match types from7146 within this shared workspace."
+
+[[location]]
+address = "7E:7149"
+name = "poker_stake_sprite_origin"
+width = 2
+count = 1
+owner = "menu"
+notes = "BEE4 packs the original window origin into stake-sprite coordinates; BD96 reads it while drawing paired digits."
+
+[[location]]
+address = "7E:6008"
+name = "special_menu_multiply_left"
+width = 2
+count = 1
+owner = "menu"
+notes = "A5DF reads this word for original unsigned multiplication; C1E8/C20A supply the changed stake."
+
+[[location]]
+address = "7E:600A"
+name = "special_menu_multiply_right"
+width = 2
+count = 1
+owner = "menu"
+notes = "A5DF reads this multiplier; stake accounting uses ten balance units per stake."
+
+[[location]]
+address = "7E:600C"
+name = "special_menu_multiply_result"
+width = 2
+count = 1
+owner = "menu"
+notes = "A5DF writes the low product word consumed by stake refund/charge operations."
+
+[[location]]
+address = "7E:71B2"
+name = "board_game_line_totals"
+width = 2
+count = 12
+owner = "menu"
+notes = "Twelve sums for five rows,five columns and two diagonals. D892 clears thirteen words,also touching the adjacent completed-line count. The alternate card-table session reuses the word at71B6 as its stake. EE4B/EF88 reuse71C0 as input byte offset and71C2..71DE as command words; full shifting reads the trailing word before overwriting the final slot."
+
+[[location]]
+address = "7E:71CA"
+name = "board_game_completed_lines"
+width = 2
+count = 1
+owner = "menu"
+notes = "CBE2 counts original line sums at least100 using the N flag."
+
+[[location]]
+address = "7E:71CC"
+name = "board_game_near_lines"
+width = 2
+count = 1
+owner = "menu"
+notes = "CBE2 counts original sums88..99 using N-bit comparisons."
+
+[[location]]
+address = "7E:71FA"
+name = "board_game_draws_remaining"
+width = 2
+count = 1
+owner = "menu"
+notes = "D684 sets thirteen draws;other original draw handlers decrement it."
+
+[[location]]
+address = "7E:71FE"
+name = "board_game_special_draws"
+width = 2
+count = 2
+owner = "menu"
+notes = "D892 stores two doubled RNG results,with original ranges30 and60."
+
+[[location]]
+address = "7E:7204"
+name = "board_game_first_position"
+width = 2
+count = 1
+owner = "menu"
+notes = "D684 initializes negative values from70B6 plus2."
+
+[[location]]
+address = "7E:7206"
+name = "board_game_second_position"
+width = 2
+count = 1
+owner = "menu"
+notes = "D684 initializes negative values from70B6 plus6."
+
+[[location]]
+address = "7E:71CE"
+name = "board_game_selected_group"
+width = 2
+count = 1
+owner = "menu"
+notes = "C826 stores the decremented cell-group byte before CEE4 animation."
+
+[[location]]
+address = "7E:71EA"
+name = "board_game_draw_origin"
+width = 2
+count = 1
+owner = "menu"
+notes = "CCD3 initializes0200; CDA8 changes the packed origin during draw motion."
+
+[[location]]
+address = "7E:71EC"
+name = "board_game_draw_timer"
+width = 2
+count = 1
+owner = "menu"
+notes = "CCD3 initializes fourteen; CDA8 counts down separate motion phases."
+
+[[location]]
+address = "7E:71EE"
+name = "board_game_draw_angle"
+width = 2
+count = 1
+owner = "menu"
+notes = "CDA8 passes this word to original sine/cosine children and advances it."
+
+[[location]]
+address = "7E:71F0"
+name = "board_game_draw_phase"
+width = 2
+count = 1
+owner = "menu"
+notes = "CCD3 sets one; CDA8 decrements through zero and the negative completion phase."
+
+[[location]]
+address = "7E:71F2"
+name = "board_game_draw_fall_step"
+width = 2
+count = 1
+owner = "menu"
+notes = "CDA8 increments this word and applies its low byte to the origin Y coordinate."
+
+[[location]]
+address = "7E:71F4"
+name = "board_game_draw_confirmed"
+width = 2
+count = 1
+owner = "menu"
+notes = "C826 sets one on confirm; CDA8 shortens its timer in the40..49 angle window."
+
+[[location]]
+address = "7E:71F6"
+name = "board_game_draw_radius"
+width = 2
+count = 1
+owner = "menu"
+notes = "CDA8 initializes forty; CEB3 uses it in original hardware multiplication."
+
+[[location]]
+address = "7E:71F8"
+name = "board_game_draw_offset"
+width = 2
+count = 1
+owner = "menu"
+notes = "CCD3 stores the doubled current draw value; C826/CDA8 read the cell-location overlay through it."
+
+[[location]]
+address = "7E:71D2"
+name = "board_game_saved_cell_tiles"
+width = 2
+count = 4
+owner = "menu"
+notes = "D09B lifts four ordered tile words;D0CB restores them during group movement."
+
+[[location]]
+address = "7E:71DA"
+name = "board_game_saved_group_cells"
+width = 2
+count = 6
+owner = "menu"
+notes = "D0EF snapshots six cells before rotating them and updating the cell-location map. The input panel reuses71E0 as current command and71E2 as sequence4 match flag; EFC4 preserves those shared allocations."
+
+[[location]]
+address = "7E:69E2"
+name = "board_game_bonus_multiplier"
+width = 2
+count = 1
+owner = "menu"
+notes = "D456 counts qualified lines and scales the score fivefold when the prior bonus flag is set."
+
+[[location]]
+address = "7E:69E4"
+name = "special_menu_payout_step"
+width = 2
+count = 1
+owner = "menu"
+notes = "D456 initializes10000;original A3FC divides it by ten with hardware waits;A421 credits this step."
+
+[[location]]
+address = "7E:6014"
+name = "special_menu_window_tile_offset"
+width = 2
+count = 1
+owner = "menu"
+notes = "Ten-tile style offset used by A2B3."
+
+[[location]]
+address = "7E:6020"
+name = "special_menu_window_saved_buffer"
+width = 2
+count = 5
+owner = "menu"
+notes = "Previous tile-buffer cursor for five nested windows."
+
+[[location]]
+address = "7E:602A"
+name = "special_menu_window_saved_left"
+width = 2
+count = 5
+owner = "menu"
+notes = "Saved window columns."
+
+[[location]]
+address = "7E:6034"
+name = "special_menu_window_saved_top"
+width = 2
+count = 5
+owner = "menu"
+notes = "Saved window rows."
+
+[[location]]
+address = "7E:603E"
+name = "special_menu_window_saved_width"
+width = 2
+count = 5
+owner = "menu"
+notes = "Saved widths in tiles."
+
+[[location]]
+address = "7E:6048"
+name = "special_menu_window_saved_height"
+width = 2
+count = 5
+owner = "menu"
+notes = "Saved heights in tiles."
+
+[[location]]
+address = "7E:6052"
+name = "special_menu_window_work"
+width = 2
+count = 6
+owner = "menu"
+notes = "Row offsets and remaining copy and border dimensions."
+
+[[location]]
+address = "7E:605E"
+name = "special_menu_window_saved_tiles"
+width = 2
+count = 1024
+owner = "menu"
+notes = "Original tile words retained below the nested windows."
+
+[[location]]
+address = "7E:6000"
+name = "card_table_phase"
+width = 1
+owner = "menu"
+notes = "Phase selected for the card-table update service."
+
+[[location]]
+address = "7E:7170"
+name = "card_table_variant_flags"
+width = 2
+owner = "menu"
+notes = "Bits 1 and 2 select the original table variant."
+
+[[location]]
+address = "7E:717E"
+name = "card_table_previous_hand_words"
+width = 2
+count = 3
+owner = "menu"
+notes = "Three hand words retained before the round services."
+
+[[location]]
+address = "7E:7184"
+name = "card_table_selection_active"
+width = 2
+owner = "menu"
+notes = "Zero exits the original card selection loop; E6C8 chooses its scan window and E673 scans twice this count minus one."
+
+[[location]]
+address = "7E:7194"
+name = "card_table_payout_index"
+width = 2
+owner = "menu"
+notes = "Current repeated payout index. EB36 also consumes this as the number to draw."
+
+[[location]]
+address = "7E:7196"
+name = "card_table_payout_state"
+width = 2
+owner = "menu"
+notes = "Payout service state initialized to one. EB36 uses this as one of three number slots."
+
+[[location]]
+address = "7E:7198"
+name = "card_table_payout_value"
+width = 2
+owner = "menu"
+notes = "Value produced by the payout service. EB36 returns changed digit bits here,one for tens and two for units."
+
+[[location]]
+address = "7E:71A2"
+name = "card_table_payout_active"
+width = 2
+owner = "menu"
+notes = "Payout processing flag initialized to one. EBDB reuses this as the middle pending-number flag."
+
+[[location]]
+address = "7E:71A8"
+name = "card_table_payout_copy"
+width = 2
+owner = "menu"
+notes = "Saved payout value before its animation service. EBDB reuses this as the middle digit-change mask."
+
+[[location]]
+address = "7E:71AE"
+name = "card_table_payout_remaining"
+width = 2
+owner = "menu"
+notes = "Signed countdown used by the payout loop."
+
+[[location]]
+address = "7E:71B0"
+name = "card_table_session_mode"
+width = 2
+owner = "menu"
+notes = "One for the first session,zero for the alternate session."
+
+[[location]]
+address = "7E:716C"
+name = "card_table_random_selection"
+width = 2
+count = 2
+owner = "menu"
+notes = "EC4F selects the desired symbol at716C and search-mode flags at716E; E6C8/E74F/E773 test the mode high byte."
+
+[[location]]
+address = "7E:7172"
+name = "card_table_pending_words"
+width = 2
+count = 2
+owner = "menu"
+notes = "Two state words cleared by EC4F after variant selection."
+
+[[location]]
+address = "7E:7178"
+name = "card_table_state_7178"
+width = 2
+owner = "menu"
+notes = "State word cleared after the initial drawing service."
+
+[[location]]
+address = "7E:7188"
+name = "card_table_state_counters"
+width = 2
+count = 5
+owner = "menu"
+notes = "Five words cleared by the table initializer."
+
+[[location]]
+address = "7E:71AC"
+name = "card_table_state_71ac"
+width = 2
+owner = "menu"
+notes = "State word cleared by EC4F."
+
+[[location]]
+address = "7E:714D"
+name = "card_table_round_buffer_tail"
+width = 1
+count = 5
+owner = "menu"
+notes = "Uncovered tail of the six words cleared from7146; earlier bytes reuse poker workspace."
+
+[[location]]
+address = "7E:7192"
+name = "card_table_line_attribute_timer"
+width = 2
+owner = "menu"
+notes = "Thirty-frame countdown controlling active-line tile attribute updates."
+
+[[location]]
+address = "7E:0B58"
+name = "card_table_currency_borrow_tail"
+width = 1
+owner = "menu"
+notes = "E2A8 borrows with a full word at0B57,including this adjacent byte; preserve the original access width."
+
+[[location]]
+address = "7E:719A"
+name = "card_table_number_sprite_offset"
+width = 2
+owner = "menu"
+notes = "EB36 selects OAM120 plus sixteen times the number slot."
+
+[[location]]
+address = "7E:719C"
+name = "card_table_number_coordinates"
+width = 2
+owner = "menu"
+notes = "EB36 retains the packed coordinate word for both decimal digit sprites."
+
+[[location]]
+address = "7E:719E"
+name = "card_table_number_quotient"
+width = 2
+owner = "menu"
+notes = "EB36 retains the hardware quotient and repeatedly subtracts ten to obtain the units."
+
+[[location]]
+address = "7E:71A0"
+name = "card_table_first_number_pending"
+width = 2
+owner = "menu"
+notes = "EBDB tests this flag before animating the first pair;71A2 and71A4 are its other two slots."
+
+[[location]]
+address = "7E:71A4"
+name = "card_table_third_number_pending"
+width = 2
+owner = "menu"
+notes = "EBDB tests and finally clears this third pending-number flag."
+
+[[location]]
+address = "7E:71A6"
+name = "card_table_first_number_movement"
+width = 2
+owner = "menu"
+notes = "EC18 consumes this first digit-change mask;71A8 and71AA are the other two masks."
+
+[[location]]
+address = "7E:71AA"
+name = "card_table_third_number_movement"
+width = 2
+owner = "menu"
+notes = "EC18 consumes this third digit-change mask; bit0 moves tens and bit1 moves units."
+
+[[location]]
+address = "7E:7162"
+name = "card_table_match_values"
+width = 2
+owner = "menu"
+notes = "Indexed values paired with the round match types; shared scratch workspace."
+
+[[location]]
+address = "7E:7176"
+name = "card_table_round_countdown"
+width = 2
+owner = "menu"
+notes = "Decremented by DC87 and reset on normal or special mode transitions."
+
+[[location]]
+address = "7E:717A"
+name = "card_table_round_total"
+width = 2
+owner = "menu"
+notes = "Ordinary-round counter decremented by DC87 and restored when special mode ends."
+
+[[location]]
+address = "7E:717C"
+name = "card_table_special_round_countdown"
+width = 2
+owner = "menu"
+notes = "Decremented when the ordinary countdown reaches zero; selects the special transition."
+
+[[location]]
+address = "7E:14BB"
+name = "menu_name_entry_selection"
+width = 1
+owner = "menu"
+notes = "Name-entry selector adjusted by82:F4D7 through the live data bank. Carry chooses decrement/increment; nominal values0..2. Decrement resets on any negative result; increment resets only at3. Its UI interpretation remains unproven."
+
+[[location]]
+address = "7F:7BB3"
+name = "raster_edge_sample_base"
+width = 1
+owner = "field"
+notes = "Interpolation output base at83:FEC4, indexed by X with the live word stride at DP00. The surrounding caller fragment lacks a proven entry/prologue; gameplay usage is not established."

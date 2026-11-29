@@ -1,0 +1,3329 @@
+-- LUFIA II (DE) - Ahnenhoehlen-Bot v1.7.9: Loot, Heilung, Optimal und Live-Monitor.
+-- Korrigiert die Auswahlpruefung anhand deutscher Menueaufnahmen vom 11.11.
+-- Beobachtet WRAM, SCHREIBT NICHT in den Spielspeicher. Joypad-Steuerung aktiv.
+-- Exakt EIN steuerndes Lua-Skript gleichzeitig starten!
+-- Getestete Speicher-Formel: Tile(x,y)=WRAM[0x4000+y*96+x].
+-- Grenzwerte/Passierbarkeit sind Heuristiken. Unbekannte Kacheln werden gesperrt.
+-- WARNUNG: Flee kann misslingen; nach Fehlschlaegen wird angehalten.
+
+local script_source=debug.getinfo(1,'S').source:gsub('^@','')
+-- BizHawk loads the entry script as chunk "main", with its folder as CWD.
+-- loadfile/dofile callers can still provide an explicit source path.
+local SCRIPT_DIR=script_source:match('^(.*[/\\])') or './'
+local function legacy_path(p)
+    return (p:gsub('\195([\128-\191])',function(c) return string.char(c:byte()+64) end)
+             :gsub('\194([\160-\191])',function(c) return c end))
+end
+local native_io=io
+local io={open=function(p,mode)
+    local f,err=native_io.open(p,mode)
+    if not f and package.config:sub(1,1)=='\\' then f,err=native_io.open(legacy_path(p),mode) end
+    return f,err
+end}
+local monitor=nil
+local monitor_failed=false
+local CFG = {
+    TARGET_FLOOR = 99,              -- Dungeon-Ziel bei TARGET_FLOOR_IS_ABSOLUTE=true
+    TARGET_FLOOR_IS_ABSOLUTE = true, -- Header/START_DUNGEON_FLOOR fuer echtes Dungeon-Ziel nutzen
+    LOOT_TARGET_FLOOR = false,      -- Etage 99 erreichen; Bosskampf noch nicht automatisiert
+    START_DUNGEON_FLOOR = nil,      -- optional echte Startetage; sonst Header-Rohwert minus 1
+    MAX_ACTIONS = 20000,            -- pro Skriptstart, mehr Weg fuer Truhen
+    MOVE_HOLD_MAX = 25,
+    DOOR_EXTRA_TRIES = 4,             -- Tueren brauchen teils mehr als einen Bewegungsimpuls
+    INIT_WAIT_FRAMES = 900,          -- Treppenheader 0,0 beim Start noch nicht bereit             -- Frames fuer 1 Kachel maximal
+    RELEASE_FRAMES = 8,
+    DOOR_WAIT_FRAMES = 12,
+    GRASS_TURN_FRAMES = 2,
+    GRASS_B_FRAMES = 3,
+    GRASS_WAIT_FRAMES = 14,
+    FLIGHT_START_DELAY = 90,
+    FLIGHT_DOWN_FRAMES = 90,
+    FLIGHT_CONFIRM_FRAMES = 3,
+    FLIGHT_WAIT_FRAMES = 210,
+    FLIGHT_MAX_TRIES = 3,
+    TRANSITION_WAIT_FRAMES = 900,
+    STAIR_INITIAL_WAIT_FRAMES = 90,
+    STAIR_MAX_RETRIES = 2,
+    FIELD_RESUME_WAIT_FRAMES = 900,
+    SOFT_BLOCK_FRAMES = 120,
+    NO_PATH_RECOVERY_LIMIT = 2,
+    -- 15.11. Kein Pfad (Laeufe 151011, 175056: direkt nach Etagenwechsel; 115901: Kante
+    -- dreimal belegt). Erst Karte/Header nachladen, dann Ausweichschritte: Gegner ziehen
+    -- [DE beobachtet, Lauf 115901] nur, wenn Maxim geht - reines Warten bewegt sie nicht.
+    NO_PATH_SETTLE_FRAMES = 240,
+    NO_PATH_SETTLE_LIMIT = 3,   -- je Etage
+    NO_PATH_SIDESTEP_LIMIT = 8, -- Ausweich-Hin-und-Zurueck je Etage
+    MAP_CHECK_EVERY = 8,       -- mindestens 8 Frames zwischen Plausibilitaetschecks
+    MAP_STABLE_CHECKS = 4,    -- vier konsekutive gleiche Checks
+    MAP_MIN_STRUCTURE = 12,  -- verhindert vermeintlich fertige leere 00-Karten
+    MAP_MIN_KNOWN_RATIO = 0.985, -- Laden: untypische Bytes werden abgewiesen
+    MAX_NO_PROGRESS = 16,
+    LOG_EVERY_ACTION = true,
+    DISPLAY_OVERLAY = true,
+    MAP_BORDER_MARGIN = 4, -- Sicherheitsrand um relevante Strukturkacheln
+    IGNORE_STATIC_LEFT_STRIP = 6, -- wiederkehrender Sonderbereich x<6
+    STOP_ON_EXIT_COORD = true, -- Ausgangs-Teleporter nach Tod (3,7), empirisch
+    ENEMY_AVOIDANCE = true, -- nur nachweislich aktive Actor-Slots 8..39
+    REMEMBER_BATTLE_EDGES = true, -- fuehrt nach einer Flucht nicht wieder in dieselbe Begegnung
+    MAX_REPEAT_ENCOUNTERS = 1, -- danach Kante fuer restliche Etage sperren
+    -- EXPERIMENT: Bei Erstkontakt A statt Flucht. In BizHawk testen!
+    COMBAT_MODE = 'attack', -- 'attack' oder 'flee'
+    ATTACK_START_DELAY = 105, -- bei Ueberraschungsangriff zunaechst Gegneraktionen abwarten
+    ATTACK_A_PRESS_FRAMES = 3,
+    ATTACK_A_RELEASE_FRAMES = 13, -- einzelne A-Tastendruecke, kein Dauerdruck im Menue
+    ATTACK_FIRST_ROUND_A = 5, -- vier aktive Charaktere + Kampfmenue
+    ATTACK_NEXT_ROUND_A = 4,
+    ATTACK_WHEEL_WAIT = 40, -- 22.11.: hoechstens so viele Frames auf Befehlsrad/Zielwahl warten
+    ATTACK_ROUND_WAIT = 180, -- laengere Kampfanimationen mit grosser Gruppe
+    ATTACK_MAX_CYCLES = 100, -- lange Kaempfe/Ergebnisdialoge, nicht bestaetigte Runden
+    ATTACK_RESULTS_HOLD_A = 90, -- Ergebnistexte / Level-up fortschalten
+    ATTACK_MAX_SAME_EDGE = 4, -- falls Gegner trotz Angriff nicht verschwindet
+    -- Experimentelle Hypothese: einige 10-Reihen am oberen Raumrand sind betretbar.
+    -- Jede Bewegung wird weiterhin im Emulator verifiziert und bei Blockade gesperrt.
+    TRY_TOP_EDGE_10 = true, -- nur horizontal und von Raumseite; nicht durch obere Wand hinaus
+    TOP_EDGE_LOCAL_EXTENSIONS = true, -- 18-Gras bzw. Truhe unter dem Oberrand, nur neben regulaerem Oberrand
+    RISK_NEAR_PENALTY = 7, -- kurze Wege durch Gegner-Nachbarschaft gegen lange Umwege
+    RISK_ON_PENALTY = 17, -- Pfad direkt auf Gegnerfeld
+    FALLBACK_20_PENALTY = 10, -- unbekannte 20-Durchgaenge bevorzugt vermeiden
+    REVERSE_STEP_PENALTY = 28, -- Replanning: direktes Zuruecklaufen entmutigen
+    KEEP_RESULT_WINDOW = true,
+    AUTO_CURSE_LIFT = true, -- 26.11. [Nutzer]: Fluchheiler benutzen, sobald eine Figur ein verfluchtes Teil traegt
+    AUTO_CURE_POISON = true, -- 17.11.: Gegengift im Menue bei Gift (Statusbit 0, LEdit-Hypothese) -- 17.11.: Ergebnisbanner nach Laufende offen lassen
+    RUN_RECORD = true, -- schreibt CSV-Ereignisse und Binaer-Snapshots
+    AUTO_HEAL = true,
+    AUTO_FIELD_SPELLS = true, -- gepruefter experimenteller Feldmenuepfad; MP/KP werden verifiziert
+    AUTO_LOOT = true, -- wertvolle, modellseitig erreichbare Truhen; Gewichte in lufia_loot_values.lua
+    AUTO_EQUIP = true,
+    -- 23.11. [Nutzer]: Kapselmonster nur mit dem gewuenschten Item fuettern, wenn wir es haben.
+    AUTO_CAPSULE_FEED = true,
+    -- 27.11. [Nutzer]: zu Beginn jedes Laufs ein Kapselmonster auslosen (id 0..6 = Avor, Basuk, Craos,
+    -- Dulan, Erik, Fran, Gordo; Nutzer: Fran und Basuk am besten fuer die Ahnenhoehle). false = aus.
+    -- 28.11. [Nutzer]: Fran deutlich mehr, Basuk wie die anderen (Basuk heilt, macht kaum Schaden).
+    CAPSULE_RANDOM_PICK = {[0]=10,[1]=10,[2]=10,[3]=10,[4]=10,[5]=40,[6]=10},
+    -- 28.11. [Nutzer + DE-Messung aus 160 Laeufen]: Feldgegner-Tempo je Art = Felder je Bewegung,
+    -- gemessen je eigenem Schritt (gegner_tempo.txt, lernt weiter). Ninja 1,81 / Meuchler 1,84, alle
+    -- anderen <= ~1,3. Toedlicher Trupp mit Tempo >= FAST_ENEMY_TILES (mind. FAST_ENEMY_MIN Bewegungen):
+    -- holt uns ohnehin ein -> nicht fliehen, sofort mit allem kaempfen (allout in lufia_battle_control).
+    FAST_ENEMY_TILES = 1.5,
+    -- 28.11. [Nutzer]: Speicherstaende in der Tiefe. Erstes Erreichen von Etage 40, 50, 60, ...:
+    -- am Etagenanfang speichern, wenn alle leben und die Gruppe >= CHECKPOINT_MIN_HP der KP hat.
+    -- Eigene Dateien im BizHawk-State-Ordner (Slots 0-9 sind belegt), vorheriger Stand als .prev.
+    -- Der Episodenbetrieb laedt jeden zweiten Lauf den tiefsten Stand (lufia_rl_episoden.lua).
+    -- 29.11. Testmodus (Speicherstand_testen.bat, LUFIA_SPEICHER_TEST=1): ab Etage 2 jede Etage,
+    -- eigene Testdateien "...TestEtage<N>.State" - die echten Etage-Staende bleiben unberuehrt.
+    CHECKPOINT_FROM = (os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 2 or 40,
+    CHECKPOINT_EVERY = (os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 1 or 10,
+    CHECKPOINT_MIN_HP = 0.60,
+    CHECKPOINT_PREFIX = ((os and os.getenv and os.getenv('USERPROFILE')) or '.')
+        ..'\\Desktop\\BizHawk\\SNES\\State\\Lufia (Germany).'..((os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 'TestEtage' or 'Etage'),
+    FAST_ENEMY_MIN = 20,
+    EQUIP_INTERVAL_FLOORS = 3,
+    -- 12.11.: Ringe/Steine nach Optimal (Optimal selbst laesst Slot 5/6 aus). Itemdaten aus
+    -- CARTROM (nur lesen), im Spiel gegen getragene Ausruestung validiert. Menuepfad aus der
+    -- US-Decomp, vor jedem A per WRAM geprueft; deutsche Emulatorabnahme steht noch aus.
+    AUTO_ACCESSORIES = true,
+    -- 12.11.: Magic jar/Hi-Magic/Ex-Magic nur fuer Zaubernde ohne bezahlbaren Heilzauber;
+    -- Miracle erst, wenn kein Regain mehr da ist. Wirkungen werden im Spiel gemessen.
+    AUTO_MP_ITEMS = true,
+    -- 12.11.: verstecktes Heilfeld. Position aus dem Hoehlen-Header 0x1E6AD/AE (FF = keines).
+    -- DE: 10 von 171 Etagen-Dumps mit Eintrag, alle auf Gras 08/18; beide beobachteten
+    -- Heilungen (KP voll, MP gleich, keine Wiederbelebung) genau an dieser Position.
+    AUTO_HEAL_TILE = true,
+    -- 13.11.: permanente Stat-Items (Life/Spell/Power/Speed/Mind potion, Brave) sofort
+    -- benutzen; Koerper -> Dekar, Geist/MP -> Artea (Ziele in lufia_healing.lua, STAT_TARGETS).
+    AUTO_STAT_ITEMS = true,
+    HEAL_TILE_PARTY = 0.75,    -- Lebende unter 75 % Gesamt-KP ...
+    HEAL_TILE_MEMBER = 0.50,   -- ... oder ein Lebender unter 50 %
+    HEAL_TILE_MAX_STEPS = 90,  -- hoechstens so viele Schritte bis zum Feld
+    -- 14.11. Gegnerjagd in der Fruehphase [Strategie, Nutzerwunsch]: bei guter Gesundheit
+    -- nahe Gegner gezielt angreifen, um frueh Erfahrung zu sammeln. Begrenzte Zuege je
+    -- Ziel/Etage; bei einem Schleifensignal ruht die Jagd fuer den Rest der Etage.
+    AUTO_HUNT = true,
+    -- 15.11. Lernrekorder: in der Pause jede Tastenkombination des Nutzers mit WRAM-Abbild
+    -- speichern (battle_learn_*.bin/.csv im Lab-Ordner). Gibt nie selbst Tasten ein.
+    BATTLE_LEARN = true,
+    -- 15.11. Kampfcontroller (lufia_battle_control.lua): Heilzauber auf alle (L/R),
+    -- Zorn-Attacke bei ausreichender Anzeige, Sog bei knappen MP. Jeder Schritt wird vor dem
+    -- Bestaetigen im WRAM geprueft; bei Abweichung B zurueck und normaler Angriff.
+    AUTO_BATTLE_CONTROL = true,
+    -- 22.11. [Nutzer]: laenger jagen (Erfahrung; Laeufe vom 22.11. mit Level 16-18 auf Etage 29),
+    -- aber nur auf dem Heilziel: Gruppe >= 90 %, jedes Mitglied >= 70 %.
+    HUNT_UNTIL_FLOOR = 25,     -- echte Dungeon-Etage
+    HUNT_PARTY = 0.90,         -- Gesamt-KP mindestens 90 % ...
+    HUNT_MEMBER = 0.70,        -- ... jedes Mitglied mindestens 70 %, niemand K.O.
+    HUNT_MAX_STEPS = 30,       -- Gegner hoechstens so viele Schritte entfernt
+    HUNT_MAX_STEPS_WITH_LOOT = 8, -- vor einer Truhe nur ganz nahe Gegner
+    HUNT_MAX_MOVES_TARGET = 25,
+    HUNT_MAX_MOVES_FLOOR = 120,
+    -- Von hinten anlaufen [Hypothese]: Blickrichtung 0x0692+Slot (0 unten, 2 links,
+    -- 4 oben, 6 rechts) ist DE gemessen (39 Stichproben, 74 % passend); dass ein Kontakt
+    -- von hinten den Erstschlag bringt, ist Nutzerbeobachtung, deutsch noch ungemessen.
+    -- 15.11. Klotz-/Core-Jagd auf JEDER Etage (Nutzerwunsch: viel EXP). Zuordnung
+    -- Feldgegner -> Kampfarten ueber 7E:F756 [DE gemessen: 477 von 478 Nahkontakten passend].
+    -- 167 Lavaklotz, 168 Azurklotz, 169 Motzklotz [DE: Namen aus Kampfdatensaetzen, Lernaufnahme
+    -- 20261115_163609]; 170 = weiterer Core [US-Tabelle, Hypothese].
+    HUNT_CORES = true,
+    HUNT_CORE_IDS = {167,168,169,170},
+    HUNT_CORE_MAX_STEPS = 90,      -- auch weiter entfernte Klotzgegner anlaufen
+    HUNT_CORE_MAX_MOVES_TARGET = 70,
+    HUNT_CORE_MAX_MOVES_FLOOR = 250,
+    HUNT_CORE_PARTY = 0.50,        -- niemand K.O., Gruppe mindestens 50 % ...
+    HUNT_CORE_MEMBER = 0.30,       -- ... jedes Mitglied mindestens 30 %
+    -- 15.11. Raeummodus (Nutzerwunsch, Strategie): bis zu dieser echten Dungeon-Etage jede
+    -- erreichbare Truhe oeffnen und jeden erreichbaren Gegner bekaempfen, danach normaler Abstieg.
+    -- 0 oder false = aus (Verhalten wie zuvor: Truhen-Fruehphase bis 15, Jagd bis HUNT_UNTIL_FLOOR).
+    -- Gesundheitsgrenzen HUNT_PARTY/HUNT_MEMBER und die Truhen-Gesundheitsgrenzen gelten weiter.
+    CLEAR_UNTIL_FLOOR = 20,
+    CLEAR_HUNT_MAX_STEPS = 400,
+    CLEAR_HUNT_MAX_MOVES_TARGET = 70,
+    CLEAR_HUNT_MAX_MOVES_FLOOR = 900,
+    HUNT_FROM_BEHIND = true,
+    HUNT_BEHIND_EXTRA = 6,     -- Umweg zum Feld hinter dem Gegner hoechstens so viele Schritte
+    -- 28.11. [Nutzer + Messung Lauf 113656: Jagd = 46 % der Schritte, 135 Zielwechsel/117 Kaempfe]:
+    -- Solange ein Truhenziel besteht, normale Gegner nur "am Weg": Weg zum Gegner + Gegner->Truhe
+    -- hoechstens HUNT_ON_WAY_EXTRA Schritte laenger als der direkte Truhenweg. Ohne Truhenziel wie
+    -- bisher (Raeummodus: naechster zuerst). Kloetze (Cores) unveraendert. nil = aus.
+    HUNT_ON_WAY_EXTRA = 8,
+    HUNT_STICKY = 3,           -- bisheriges Jagdziel gilt beim Vergleich so viele Schritte naeher
+    HEAL_PARTY_THRESHOLD = 0.60,
+    HEAL_CRITICAL_THRESHOLD = 0.35,
+    HEAL_TARGET_FRACTION = 0.75,
+    -- 22.11. [Nutzer]: Zauber-Ziel 90 %, mit Heilzauber alle voll (FULL_HEAL_FROM_FLOOR=1).
+    -- Die Schwellen oben (60 % / 35 % -> 75 %) gelten nur noch fuer KP-Traenke.
+    SPELL_TARGET_FRACTION = 0.90,
+    POTION_NO_SPELL_THRESHOLD = 0.90, -- 24.11.: ohne Heilzauber in der Gruppe; nil = aus
+    MIRACLE_HEAL_BELOW = 0.25,        -- 24.11.: Heilsirup auf Lebende unter 25 %, wenn nichts anderes heilt
+    KRAFTWASSER_MIN_MISSING = 30,     -- 25.11.: Kraftwasser nur bei >= 30 fehlenden KP (oder kritisch)
+    -- 15.11. [Strategie, Nutzerwunsch]: ab dieser echten Hoehlenetage nach jedem Kampf alle
+    -- per Heilzauber voll heilen (Strong/Staerker/Champion, kein Valor; Rally-Reserve bleibt).
+    -- Ein MP-Item dafuer nur, wenn kein Heiler mehr MP fuer den billigsten Heilzauber hat.
+    -- nil schaltet ab. Braucht eine bekannte Startetage (Header oder START_DUNGEON_FLOOR).
+    FULL_HEAL_FROM_FLOOR = 1,
+    -- 25.11. [Nutzer + Kampfdaten 20.-25.11., 3.479 Kaempfe]: Heilzauber fuellen erst auf, wenn eine Figur
+    -- unter diese Schwelle faellt. Ableitung: 1,5 x groesster Einzeltreffer (99-%-Wert, Anteil an den
+    -- Max-KP der Figur) + 10 % Reserve, mindestens 50 %, hoechstens 95 %. 99-%-Werte: Etage 1-10: 20-26 %,
+    -- 11-15: 24 % (aber 2 % Kaempfe mit Gefallenen -> 60 %), 16-20: 39 %, 21-25: 55 %, ab 26: 58-100 %.
+    -- Notfaelle (kritisch / Gruppe unter 60 %) heilen unabhaengig davon sofort.
+    SPELL_TOPOFF_BELOW = {{upto=10,below=0.50},{upto=15,below=0.60},{upto=20,below=0.70},
+        {upto=25,below=0.90},{upto=999,below=0.95}},
+    RUN_ROOT = SCRIPT_DIR..'../Lufia_RAM_Lab/',
+    -- 19.11. Zeitmessung je Etage (Ereignis perf_floor): nur Messung, kein anderes Verhalten.
+    PERF_LOG = true,
+    -- 19.11. KANTENWAENDE [DE gemessen, Nutzerhinweis]: 10/20/30 sind BEGEHBARE Felder mit Wand an
+    -- einer Kante: Bit 10 = Wand an der Oberkante, Bit 20 = Wand an der linken Kante (30 = beide).
+    -- Rechte/untere Raumwand = linke/obere Kante des Nachbarfeldes. Beleg: 80 Aufnahmen,
+    -- Maxim 61.664 Raumschritte / 0 Widersprueche, Gegner 44.701 / 1; offline auf 789
+    -- Etagenabbildern Treppe 788/789 und Truhen 3047/3048 erreichbar, kein Auslaufen ins Leere.
+    -- Tueren (erkannte Spuren/Portale): senkrecht trotz Oberkante passierbar (wie bisher).
+    -- false = altes Modell (10/20/30 als Wand mit Sonderregeln).
+    EDGE_WALLS = true,
+    -- 19.11. Kampf-Recorder + Gefahrengedaechtnis (lufia_battle_log.lua): je Kampf Gegnerarten,
+    -- Gruppenschaden, Flaechenangriffe, groesster Treffer -> Ereignis battle_summary und Datei
+    -- gegner_gefahr.txt (ueber Laeufe hinweg). [Strategie] Ab DANGER_MIN_BATTLES Kaempfen je Art:
+    -- gefaehrliche Feldgegner weiter umgehen und nicht jagen (Kloetze ausgenommen).
+    BATTLE_LOG = true,
+    DANGER_AVOID = true,
+    DANGER_MIN_BATTLES = 3,
+    DANGER_AVOID_LOSS = 0.20,   -- erwarteter Gruppenschaden des Trupps >= 20 % der Max-KP ...
+    DANGER_HP_SHARE = 0.50,     -- ... oder >= 50 % der aktuell vorhandenen Gruppen-KP
+    -- 22.11. [Nutzer]: tödliche Trupps nie selbst anlaufen. Toedlich = erwarteter Gruppenschaden
+    -- >= DANGER_DEADLY_LOSS oder eine Art mit Niederlagenquote >= DANGER_DEADLY_WIPES (je mind.
+    -- DANGER_MIN_BATTLES Kaempfe). Anlass: 3 von 7 Laeufen am 22.11. starben an 4x Gigatruhe
+    -- (Gedaechtnis: 5 Kaempfe, 4 Niederlagen). Vor dem Schritt neben so einen Trupp: Kante kurz
+    -- sperren, einmal schwingen, neu planen; hoechstens DEADLY_GUARD_LIMIT Mal je Etage.
+    DEADLY_GUARD = true,
+    DANGER_DEADLY_LOSS = 0.45,
+    DANGER_DEADLY_WIPES = 0.30,
+    DEADLY_GUARD_LIMIT = 40,
+    -- 26.11. [Nutzer, Lauf 134433 Etage 31]: Ein toedlicher Trupp stand im einzigen Gang; 14x Ausweichen,
+    -- dann Schleifenschutz-Abbruch. Aufgeben ist falsch: nach so vielen Ausweich-Versuchen am selben
+    -- Trupp (je Etage) wird er nicht mehr gemieden - der Bot geht weiter und kaempft notfalls.
+    DEADLY_GUARD_PER_GROUP = 5,
+    -- 26.11. [Nutzer]: Vor toedlichen Trupps (z. B. Gigatruhe) im Kampf fliehen. Runde 1: Startmenue,
+    -- Unten halten + A. Ab Runde 2 steht das Befehlsrad der ersten Figur offen: B zurueck ins
+    -- Startmenue, dann Unten halten + A [Nutzer, DE]. Hoechstens FLEE_MAX_TRIES je Kampf und
+    -- FLEE_MAX_PER_FLOOR erfolgreiche Fluchten je Etage, danach wird gekaempft.
+    FLEE_DEADLY = true,
+    FLEE_MAX_TRIES = 3,
+    FLEE_MAX_PER_FLOOR = 3,
+    FLEE_B_SETTLE = 30,
+    -- 26.11. [DE, Lauf 173118 Etage 39, 3x Hysterior]: Die Flucht gelang jedes Mal, dauerte aber ~1000
+    -- Frames (schnellere Gegner greifen vorher an). Auf Kampfende oder neues Befehlsrad warten.
+    FLEE_RESOLVE_MAX = 2400,
+    -- [Nutzer]: nach der Flucht erst ein paar Schritte weg vom Trupp, dann heilen - sonst sofort
+    -- wieder Kontakt (Schleife). Fluchtkontakte zaehlen nicht fuer ATTACK_MAX_SAME_EDGE.
+    FLEE_RETREAT_STEPS = 4,
+    DEADLY_ROUTE_PENALTY = 60,
+    STAIR_RANDOM_PAUSE = 10,   -- 26.11.: 1..n Frames Zufallspause vor dem Treppenschritt; false = aus -- 26.11.: Umweg um toedliche Trupps bis zu so vielen Schritten bevorzugen
+    -- 19.11. [Strategie, Nutzer zugestimmt]: kein Heiltrank (IDs 2-4) und kein bezahlbarer
+    -- Heilzauber bei einem Lebenden UND Gruppe angeschlagen -> keine Truhen/Jagd, direkt zur Treppe.
+    -- Anlass: Episode 3 vom 19.11. (Etage 20, Traenke leer, mit 1 und 10 KP weiter zur Truhe).
+    -- 24.11. [Nutzer]: Notmodus aus. Er sperrte Truhen (einzige Nachschubquelle) und Jagd, waehrend
+    -- Heilmittel im Beutel lagen (Lauf 210046, Etage 8-11). Spaeter evtl. eigener Boss-Sprint ab Etage ~90.
+    LOW_RESOURCE_RUSH = false,
+    -- 19.11. [Nutzer]: nur im echten Ausnahmefall - ganz ohne Risiko kommt man aus der Lage nicht heraus.
+    LOW_RESOURCE_PARTY = 0.35,  -- Gesamt-KP der Lebenden unter 35 % ...
+    LOW_RESOURCE_MEMBER = 0.15, -- ... oder ein Lebender unter 15 % ...
+    LOW_RESOURCE_DOWN_PARTY = 0.50, -- ... oder jemand K.O. (ohne Belebung) und Gesamt-KP unter 50 %
+    -- 19.11. Schwingen ins Leere (B) [Nutzer: Speedrun-Beobachtung; 22.11. Nutzer: gesichert]: Gegner ziehen,
+    -- Maxim bleibt stehen. Bei belegter Kante zuerst schwingen statt Ausweichschritt. Wirkung wird
+    -- je Schwung an den Gegnerpositionen gemessen; bewegt sich nach SWING_PROBE Schwuengen mit
+    -- sichtbaren Gegnern nie etwas, schaltet sich nur das Schwingen ab (swing_disabled).
+    SWING_WAIT = true,
+    SWING_TRIES = 3,        -- Schwuenge je Blockade, bevor der Ausweichschritt kommt
+    SWING_LIMIT = 24,       -- je Etage
+    SWING_PROBE = 8,
+
+
+    -- Startet direkt aus der AKTUELLEN voll geladenen Etage.
+    -- KEIN savestate.loadslot und KEIN automatischer Neustart.
+}
+
+-- 18.11. Episodenbetrieb (lufia_rl_episoden.lua setzt LUFIA_EPISODE vor dem Laden). Ohne diese
+-- Tabelle verhaelt sich der Bot wie bisher. Kein Ergebnisfenster-Halt, Ereignisse an den Starter.
+local EPISODE=rawget(_G,'LUFIA_EPISODE')
+if type(EPISODE)~='table' then EPISODE=nil end
+if EPISODE then CFG.KEEP_RESULT_WINDOW=false end
+
+local W, H = 96, 84
+local DIRS = {
+    {name='Up',dx=0,dy=-1}, {name='Right',dx=1,dy=0},
+    {name='Down',dx=0,dy=1}, {name='Left',dx=-1,dy=0},
+}
+local function r(a) return memory.read_u8(a, 'WRAM') end
+local function pos() return r(0x06BA),r(0x06E2) end
+local function stairs() return r(0x1E6AB),r(0x1E6AC) end
+local function spawn() return r(0x1E6A9),r(0x1E6AA) end
+local function battle() return r(0x0A13)==0xFF end
+local function field_input_blocked()
+    -- US item-message routine sets actor flag 01 for its input wait, then clears it.
+    -- Text flags/service bank alone can still look like the normal field here.
+    return not battle() and (r(0x006A)~=0x83 or r(0x0562)~=0 or r(0x0622)%2==1)
+end
+local function valid(x,y) return x>=0 and x<W and y>=0 and y<H end
+local function tile(x,y)
+    if not valid(x,y) then return nil end
+    return r(0x4000 + y*W + x)
+end
+local function key(x,y) return y*W+x end
+local function log(s)
+    if console and console.log then console.log('[AHNENBOT] '..s) else print('[AHNENBOT] '..s) end
+end
+-- 19.11. Zeitmessung. timed() misst EXKLUSIV: Emulation, Monitor, Overlay und verschachtelte
+-- Messbereiche zaehlen jeweils nur in ihrem eigenen Topf.
+local prof={clock=os and os.clock or function() return 0 end,t={},n={},excl=0}
+local function prof_add(name,dt) prof.t[name]=(prof.t[name] or 0)+dt;prof.n[name]=(prof.n[name] or 0)+1 end
+local function timed(name,f,...)
+    local t0,e0=prof.clock(),prof.excl
+    local res=table.pack(f(...))
+    local inner=prof.excl-e0
+    local dt=prof.clock()-t0-inner
+    prof_add(name,dt)
+    prof.excl=e0+inner+dt
+    return table.unpack(res,1,res.n)
+end
+local state={floor=1,actions=0,battles=0,blocked={},edgefails={},failures=0,last='Start',goalx=-1,goaly=-1, doors={},doorlanes={},doorportals={},doorcount=0, lastsig='', bounds=nil, framecount=0, danger_edges={},safety_mode=2, last_move_attempt=nil, last_battle_origin=nil,last_move_from=nil,attack_repeat={},heal_tiles_used={}}
+state.soft_blocked={}
+state.no_path_recoveries=0
+state.no_path_settles=0
+state.no_path_sidesteps=0
+state.manual_pause=false
+state.run_started=os.time()
+state.input_epoch=0
+local function overlay()
+    if not CFG.DISPLAY_OVERLAY then return end
+    local x,y=pos();local gx,gy=stairs()
+    local current=state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1 or state.floor
+    gui.text(4,10,string.format('AHNENHOEHLEN-BOT v1.7.9 | %s %d/%d',
+        state.start_dungeon_floor and 'Dungeon' or 'beobachtet',current,state.target_dungeon_floor or CFG.TARGET_FLOOR))
+    gui.text(4,24,string.format('Maxim (%d,%d) => Treppe (%d,%d)',x,y,gx,gy))
+    gui.text(4,38,string.format('Aktionen %d | Kaempfe %d | Tueren %d',state.actions,state.battles,state.doorcount))
+    gui.text(4,52,state.last)
+end
+local function raw_frame(buttons)
+    state.framecount=state.framecount+1
+    joypad.set(buttons or {},1)
+    local t0=prof.clock()
+    overlay()
+    local t1=prof.clock()
+    if monitor and not monitor_failed then
+        local ok,err=pcall(monitor.tick)
+        if not ok then
+            monitor_failed=true
+            log('MONITOR deaktiviert: '..tostring(err))
+            pcall(monitor.finish,'Diagnosefehler: '..tostring(err))
+        end
+    end
+    if state.blog and state.blog.active then
+        local ok=pcall(state.blog.tick)
+        if not ok then state.blog.active=false end
+    end
+    local t2=prof.clock()
+    emu.frameadvance()
+    local t3=prof.clock()
+    prof_add('overlay',t1-t0);prof_add('monitor',t2-t1);prof_add('emulator',t3-t2)
+    prof.excl=prof.excl+(t3-t0)
+end
+local function frame(buttons)
+    local paused=false
+    while state.manual_pause do
+        paused=true
+        -- 15.11. Lernrekorder: nur beobachten, waehrend der Nutzer selbst spielt.
+        if state.learn then
+            local ok,err=pcall(state.learn.tick)
+            if not ok then state.learn=nil;log('Lernrekorder abgeschaltet: '..tostring(err)) end
+        end
+        raw_frame({})
+    end
+    if paused then
+        state.input_epoch=state.input_epoch+1
+        -- Discard the command planned before a manual takeover.
+        raw_frame({})
+        return
+    end
+    raw_frame(buttons)
+end
+local function idle(n)
+    for _=1,n do frame({}) end
+end
+-- Maximum animation waits remain unchanged while the battle marker is active.
+-- Once it clears, further neutral battle frames have no purpose.
+local function wait_battle(n)
+    for _=1,n do
+        if not battle() then return end
+        frame({})
+    end
+end
+local function hold(buttons,n)
+    local epoch=state.input_epoch
+    for _=1,n do
+        frame(buttons)
+        if state.input_epoch~=epoch then return false end
+    end
+    return true
+end
+local function md(x,y,a,b) return math.abs(x-a)+math.abs(y-b) end
+
+-- Zwei Muster im Spiel verifiziert: Durchgang ist die LINKE der zwei Spalten.
+-- A: links 20 20 20 20 / rechts 30 20 20 20.
+-- B: links 20 20 30 20 / rechts 30 20 20 20.
+-- Nur reale Kachelwerte mit dem bekannten Actor-Belegungsbit normalisieren;
+-- KEIN allgemeines & 0xFE, weil etwa 03 (Truhe) keine Boden-Kachel ist.
+local function basetile(v)
+    if v==0x01 then return 0x00 end
+    if v==0x11 then return 0x10 end
+    if v==0x21 then return 0x20 end
+    return v
+end
+-- 19.11. Kantenwand-Modell (siehe CFG.EDGE_WALLS).
+local WALL_BASE={[0x01]=0x00,[0x09]=0x08,[0x11]=0x10,[0x19]=0x18,[0x21]=0x20,[0x29]=0x28,[0x31]=0x30,[0x39]=0x38}
+local WALK_BASE={[0x00]=true,[0x08]=true,[0x10]=true,[0x18]=true,[0x20]=true,[0x28]=true,[0x30]=true,[0x38]=true}
+local function wallbase(v) if v==nil then return nil end return WALL_BASE[v] or v end
+local function wall_top(v) local b=wallbase(v) return b~=nil and WALK_BASE[b]==true and b%0x20>=0x10 end
+local function wall_left(v) local b=wallbase(v) return b~=nil and WALK_BASE[b]==true and b>=0x20 end
+local function walk_tile(v) local b=wallbase(v) return b~=nil and WALK_BASE[b]==true end
+local function grass_tile(v) local b=wallbase(v) return b==0x08 or b==0x18 or b==0x28 or b==0x38 end
+local function door_base(v)
+    local b=basetile(v)
+    if CFG.EDGE_WALLS then
+        b=wallbase(v)
+        if b==0x28 or b==0x38 or b==0x18 then b=b-0x08 end
+    end
+    return b
+end
+local function scan_doors()
+    state.doors={};state.doorlanes={};state.doorportals={};state.doorcount=0
+    for y=0,H-4 do
+        for x=0,W-2 do
+            local a={};local b={}
+            -- 26.11. [DE, Lauf 084955 Etage 50: kein Weg zur Treppe]: Gras (Bit 0x08) auf einer Tuerkachel
+            -- (0x28/0x38 statt 0x20/0x30) liess das Muster scheitern. Fuer den Tuervergleich nur die Wandbits.
+            for i=0,3 do
+                a[i+1]=door_base(tile(x,y+i))
+                b[i+1]=door_base(tile(x+1,y+i))
+            end
+            local right = b[1]==0x30 and b[2]==0x20 and b[3]==0x20 and b[4]==0x20
+            local isA = a[1]==0x20 and a[2]==0x20 and a[3]==0x20 and a[4]==0x20
+            local isB = a[1]==0x20 and a[2]==0x20 and a[3]==0x30 and a[4]==0x20
+            if right and (isA or isB) then
+                local typeid=isA and 'A' or 'B'
+                local d={x=x,y=y,kind=typeid}
+                state.doors[#state.doors+1]=d
+                -- Untere und obere Eintrittszellen werden NICHT als Tuer angenommen.
+                -- Sondern nur die 4 beobachteten Achsen-Kacheln.
+                for i=0,3 do state.doorlanes[key(x,y+i)] = true end
+                -- Die erste Kachel vor/nach der vierteiligen Tuer kann 10/11
+                -- enthalten (geschlossene Tuer). Sie ist dann trotzdem
+                -- laengs passierbar. NUR lokal an erkannten Tueren freigeben.
+                if y>0 then state.doorportals[key(x,y-1)] = true end
+                if y+4<H then state.doorportals[key(x,y+4)] = true end
+                state.doorcount=state.doorcount+1
+            end
+        end
+    end
+    log('Tuermuster A/B: '..state.doorcount..' Treffer (einschl. ungepruefter Randkandidaten).')
+    for _,d in ipairs(state.doors) do
+        log(string.format('  Tuer %s: linke Spur x=%d y=%d..%d',d.kind,d.x,d.y,d.y+3))
+    end
+end
+-- KONSERVATIVE KARTENGRENZE: Das Feld-Grid enthaelt enorme 00-Flaechen,
+-- die nicht automatisch Hoehlenboden sind. Wir legen um die tatsaechlichen
+-- Wand-/Tuer-Strukturen einer Etage eine begrenzte Navigationsregion.
+-- Der wiederkehrende Sonderbereich links (x<6) ist kein erkannter Raum.
+-- Das ist bewusst noch KEIN vollstaendiger Raum-/Kollisionsdecoder.
+local function scan_bounds()
+    local xlo,xhi,ylo,yhi = W,-1,H,-1
+    local count=0
+    for y=0,H-1 do
+        for x=CFG.IGNORE_STATIC_LEFT_STRIP,W-1 do
+            local b=basetile(tile(x,y))
+            if b==0x10 or b==0x20 or b==0x30 or b==0x18 or b==0x28 then
+                count=count+1
+                if x<xlo then xlo=x end
+                if x>xhi then xhi=x end
+                if y<ylo then ylo=y end
+                if y>yhi then yhi=y end
+            end
+        end
+    end
+    local px,py=pos(); local gx,gy=stairs(); local sx,sy=spawn()
+    -- Nicht vorzeitig einengen, wenn der Etagen-Header weiter reicht als
+    -- die aktuell dargestellten Wandattribute.
+    if count<CFG.MAP_MIN_STRUCTURE or xhi<0 then
+        state.bounds=nil
+        log('WARNUNG: keine belastbare Strukturbegrenzung; sichere Suche nur mit sonstigen Regeln')
+        return
+    end
+    for _,v in ipairs({{px,py},{gx,gy},{sx,sy}}) do
+        if valid(v[1],v[2]) then
+            xlo=math.min(xlo,v[1]); xhi=math.max(xhi,v[1])
+            ylo=math.min(ylo,v[2]); yhi=math.max(yhi,v[2])
+        end
+    end
+    local margin=CFG.MAP_BORDER_MARGIN
+    state.bounds={xmin=math.max(CFG.IGNORE_STATIC_LEFT_STRIP,xlo-margin),
+        xmax=math.min(W-1,xhi+margin),ymin=math.max(0,ylo-margin),
+        ymax=math.min(H-1,yhi+margin),struct=count}
+    local b=state.bounds
+    log(string.format('Kartenregion: x=%d..%d, y=%d..%d (%d Strukturkacheln, Rand %d); Sonderstreifen x<%d ausgeschlossen',
+        b.xmin,b.xmax,b.ymin,b.ymax,b.struct,margin,CFG.IGNORE_STATIC_LEFT_STRIP))
+end
+local function in_map_region(x,y)
+    if not valid(x,y) then return false end
+    if state.bounds==nil then return x>=CFG.IGNORE_STATIC_LEFT_STRIP end
+    local b=state.bounds
+    return x>=b.xmin and x<=b.xmax and y>=b.ymin and y<=b.ymax
+end
+local function is_exit_after_death()
+    if not CFG.STOP_ON_EXIT_COORD then return false end
+    local x,y=pos()
+    -- Beobachteter Ausgangsort. Ein Treffer nach einem Kampf ist ein
+    -- Abbruchsignal, kein gueltiger Knoten der Hoehlenkarte.
+    return x==3 and y==7
+end
+local function ensure_not_dead(where)
+    if is_exit_after_death() then
+        log('VERSUCH BEENDET: Maxim auf Ausgangsteleporter (3,7) nach '..where..'. Vermutlich in der Ahnenhoehle gestorben.')
+        -- record_event is defined later; deaths also visible in battle_end + (3,7)
+
+        error('Ausgang der Ahnenhoehle erreicht; Navigation gestoppt.')
+    end
+end
+
+local function is_door_lane(x,y) return state.doorlanes[key(x,y)] == true end
+local function is_door_portal(x,y) return state.doorportals[key(x,y)] == true end
+local function is_door_connector(x,y) return is_door_lane(x,y) or is_door_portal(x,y) end
+
+-- Experimenteller Oberrand: durchgehende horizontale 10-Reihe, unmittelbar
+-- darunter ein Bodenfeld. Das ist KEINE bestaetigte Kollisionsregel.
+-- Die Regel erlaubt Bewegung nur IN oder AUS dieser oberen Reihe auf der
+-- Boden-Seite; niemals nach oben durch die dahinterliegende Wand.
+local function top_edge_regular(x,y)
+    if not CFG.TRY_TOP_EDGE_10 or not valid(x,y) or y==0 or y>=H-1 then return false end
+    if is_door_connector(x,y) then return false end
+    if basetile(tile(x,y))~=0x10 then return false end
+    local below=basetile(tile(x,y+1))
+    if below~=0x00 and below~=0x08 and below~=0x18 then return false end
+    local left=(x>0 and basetile(tile(x-1,y))==0x10)
+    local right=(x+1<W and basetile(tile(x+1,y))==0x10)
+    return left or right
+end
+-- Zwei oertlich begrenzte Ergaenzungen (12.11., Etage-20-Snapshot run_20261111_174655):
+-- 1) Gras 18 in der Oberrandreihe (nach B wird es 10); deutsche Laeufe zeigen
+--    Schritte auf solche Felder. 2) Ein 10-Oberrandfeld direkt ueber einer
+--    Truhe 03. Beides NUR neben einem regulaeren Oberrandfeld derselben Reihe,
+--    also keine neue Reihe und kein allgemeines Freigeben von 10/18/00.
+--    Jede Bewegung wird weiter im Emulator geprueft und bei Blockade gesperrt.
+local function top_edge_10(x,y)
+    if top_edge_regular(x,y) then return true end
+    if not CFG.TRY_TOP_EDGE_10 or not CFG.TOP_EDGE_LOCAL_EXTENSIONS then return false end
+    if not valid(x,y) or y==0 or y>=H-1 or is_door_connector(x,y) then return false end
+    local v=basetile(tile(x,y))
+    local below=basetile(tile(x,y+1))
+    local floor_below=(below==0x00 or below==0x08 or below==0x18)
+    local grass_on_edge=(v==0x18 and floor_below)
+    local over_chest=(v==0x10 and below==0x03)
+    if not grass_on_edge and not over_chest then return false end
+    return top_edge_regular(x-1,y) or top_edge_regular(x+1,y)
+end
+-- 13.11.: Unteres Tuerportal (10 ueber einer Truhe) liegt in der Oberrand-Reihe.
+-- DE-Laeufe: 94 seitliche Schritte auf ein solches Portal, 3 wieder herunter, alle im
+-- Spiel ausgefuehrt. Anlass: Truhe (38,34) unter Portal (38,33) sperrte sonst den
+-- einzigen Treppenzugang (Laeufe 184831/190517/190742).
+local function bottom_portal_on_edge(x,y)
+    if not CFG.TRY_TOP_EDGE_10 or not CFG.TOP_EDGE_LOCAL_EXTENSIONS then return false end
+    if not valid(x,y) or y==0 or y>=H-1 or not is_door_portal(x,y) then return false end
+    if basetile(tile(x,y))~=0x10 then return false end
+    -- Bewusst eng: nur wenn eine Truhe den senkrechten Durchgang unter dem Portal belegt.
+    -- (Allgemein freigegeben aenderte es 84 von 231 Etagenrouten; dafuer fehlt Abnahme.)
+    return basetile(tile(x,y+1))==0x03
+end
+local function top_edge_step(x,y,nx,ny,dir)
+    if dir.dx~=0 then
+        if y~=ny then return false end
+        return top_edge_10(x,y) and top_edge_10(nx,ny)
+            or bottom_portal_on_edge(x,y) and top_edge_10(nx,ny)
+            or top_edge_10(x,y) and bottom_portal_on_edge(nx,ny)
+    end
+    -- Vertikal ausschliesslich Zugang von der Rauminnenseite (unterhalb).
+    return dir.dx==0 and x==nx and
+        ((ny==y-1 and top_edge_10(nx,ny) and basetile(tile(x,y))==0x00)
+         or (ny==y+1 and top_edge_10(x,y) and basetile(tile(nx,ny))==0x00))
+end
+
+local function cost(v,x,y,gx,gy)
+    if x==gx and y==gy then return 1 end
+    if v==nil then return nil end
+    local b=basetile(v)
+    if is_door_lane(x,y) then return 2 end
+    if is_door_portal(x,y) and (b==0x00 or b==0x10 or b==0x20) then return 2 end
+    if b==0x00 then return 1 end
+    if b==0x08 or b==0x18 then return 5 end
+    -- 0x10 bleibt ausserhalb des Treppenziels gesperrt; es ist Wand-/Strukturwert.
+    -- Nicht erkannte 0x20-Kacheln koennen reale Durchgaenge sein.
+    -- Sie bleiben ein teurer Fallback, da die Mustersuche nicht alle Tueren
+    -- aller Etagen nachweislich erkennt. Die Kollisionspruefung ist entscheidend.
+    if b==0x20 then return 28 end
+    return nil
+end
+-- Kein seitliches Verlassen/Betreten der linken Durchgangsspur.
+-- Auch benachbarte 0x20-Wandstreifen nicht einfach quer betreten.
+local function edge_allowed(x,y,nx,ny,dir)
+    if CFG.EDGE_WALLS then
+        -- Tuerspuren/-portale: senkrecht laengs passierbar (bisher belegte Tuerregel).
+        if dir.dx==0 and (is_door_connector(x,y) or is_door_connector(nx,ny)) then return true end
+        if dir.dy==-1 then return not wall_top(tile(x,y)) end
+        if dir.dy==1 then return not wall_top(tile(nx,ny)) end
+        if dir.dx==-1 then return not wall_left(tile(x,y)) end
+        return not wall_left(tile(nx,ny))
+    end
+    local lane_a=is_door_lane(x,y)
+    local lane_b=is_door_lane(nx,ny)
+    local portal_a=is_door_portal(x,y)
+    local portal_b=is_door_portal(nx,ny)
+    local va=basetile(tile(x,y))
+    local vb=basetile(tile(nx,ny))
+    if top_edge_step(x,y,nx,ny,dir) then return true end
+    -- Oberrand 10 bildet eine betretbare vordere Reihe, keine Oeffnung
+    -- nach oben in den eigentlichen Wand-/Aussenbereich.
+    if top_edge_10(x,y) and dir.dy==-1 and not is_door_connector(nx,ny) then
+        return false
+    end
+    -- Ebenso kein Eintritt aus der Wandseite von oben auf eine 10-Oberrandreihe.
+    if top_edge_10(nx,ny) and dir.dy==1 and not is_door_connector(x,y) then
+        return false
+    end
+
+    -- Entlang einer erkannten Tuer fahren, niemals seitlich aus der
+    -- zweispaltigen Struktur durch eine Wand treten.
+    if lane_a or lane_b then
+        return dir.dx==0 and x==nx
+    end
+    -- Ein gesperrtes 10-Feld wird NUR direkt ober-/unterhalb einer
+    -- nachgewiesenen Tuer freigeschaltet. Kein seitlicher Eintritt in
+    -- diese zusaetzliche Kachel, solange sie eine 10-Wandkennung traegt.
+    if dir.dx~=0 and ((portal_a and va==0x10)
+                     or (portal_b and vb==0x10)) then
+        return false
+    end
+    if dir.dx~=0 then
+        local raw_from=tile(x,y)
+        -- Bei noch nicht erkanntem Durchgang mit Maxim auf 21
+        -- ausschliesslich die reale aktuelle Austrittsbewegung testen.
+        local actualx,actualy=pos()
+        local exit_from_current_actor=(x==actualx and y==actualy
+            and raw_from==0x21 and vb==0x00)
+        if (va==0x20 or vb==0x20 or va==0x30 or vb==0x30)
+            and not exit_from_current_actor then return false end
+    end
+    return true
+end
+local function edgekey(x,y,dir) return tostring(key(x,y))..'/'..dir.name end
+local function edge_is_blocked(x,y,dir)
+    local k=edgekey(x,y,dir)
+    if state.blocked[k] then return true end
+    local expiry=state.soft_blocked[k]
+    if expiry and expiry>state.framecount then return true end
+    state.soft_blocked[k]=nil
+    return false
+end
+local function clear_soft_blocks()
+    for k in pairs(state.soft_blocked) do state.edgefails[k]=nil end
+    state.soft_blocked={}
+    state.failures=0
+end
+local function heuristic(x,y,gx,gy) return md(x,y,gx,gy) end
+-- Gegnerpositionen aus den Field-Actor-Slots (nur aktive Zustandskennung 00).
+-- Slot-Bedeutung und Kollisionsradien sind noch empirisch: keine Garantie,
+-- dass jede Begegnung vorher erkannt wird.
+local function enemy_map()
+    local danger,count={},0
+    if not CFG.ENEMY_AVOIDANCE then return danger,0 end
+    for i=8,39 do
+        local status=r(0x0622+i)
+        local x,y=r(0x06BA+i),r(0x06E2+i)
+        if status==0x00 and in_map_region(x,y) then
+            local risky,deadly=false,false
+            if state.enemy_danger then local _;_,risky,deadly=state.enemy_danger(i) end
+            danger[#danger+1]={x=x,y=y,slot=i,dangerous=risky or false,deadly=deadly or false}
+        end
+    end
+    return danger,#danger
+end
+-- RECORDER: Datei-IO flach im vorhandenen Lab-Ordner, ohne mkdir/OS-Shell.
+-- Dateipraefix erlaubt Python, jeden Run spaeter in Unterordner zu importieren.
+local recorder={prefix=nil,handle=nil,seq=0,enabled=false}
+local function record_safe(s)
+    s=tostring(s or '')
+    return (s:gsub('[\r\n,]', ' '))
+end
+local function record_enemies()
+    local e={}
+    for i=8,39 do
+        local status=r(0x0622+i)
+        if status==0 then
+            local x,y=r(0x06BA+i),r(0x06E2+i)
+            if in_map_region(x,y) then
+                e[#e+1]=string.format('%d:%d:%d',i,x,y)
+            end
+        end
+    end
+    return table.concat(e,';')
+end
+-- 12.11.: passive IP probe. US decomp (battle_ip.c): character record +0xBC (low byte)
+-- is compared against IP costs. Not confirmed for DE; logged only, never acted upon.
+-- 15.11. Kandidaten fuer die Kampfart [DE, Lernaufnahme 122548]: 0x009A war in einem Kampf
+-- mit umgekehrter Eingabereihenfolge 1 statt 0 (0x002E/0x003A ebenfalls anders). Nur Protokoll.
+local function battle_flags()
+    -- 15.11. zweite Aufnahme: 0x009A widerlegt. 0x130A war 1 in beiden Kaempfen, in denen
+    -- der Gegner Maxim zugewandt seitlich ankam (Ueberraschungsangriff laut Nutzer), sonst 0.
+    -- Zusaetzlich die erste Figur der Kampf-Eingabeliste ab 0x0A64 (Datensatzzeiger).
+    -- 17.11.: Gegner anfangs/uebrig 7E:154E/15FE [US-Decomp, DE ungeprueft; nur Protokoll].
+    return string.format(';enc=%d,%d,%d;surprise_candidate=%d;first=%04X;enemies=%d>%d',r(0x009A),r(0x002E),r(0x003A),
+        r(0x130A),r(0x0A64)+256*r(0x0A65),r(0x154E),r(0x15FE))
+end
+local function ip_probe()
+    local parts={}
+    local count=r(0x0A7A)
+    if count<1 or count>4 then return ';ip=unknown' end
+    for i=0,count-1 do
+        local id=r(0x0A7B+i);local p=r(0x0A80+2*i)+256*r(0x0A81+2*i)
+        if id<=6 and p==0x0BAD+id*0xBE then parts[#parts+1]=id..':'..r(p+0xBC) end
+    end
+    return ';ip='..table.concat(parts,'|')
+end
+local function record_event(kind,details)
+    -- 14.11.: kurze Ereignisliste fuer das Monitor-Dashboard (unabhaengig vom Recorder).
+    local recent=state.recent_events or {}
+    state.recent_events=recent
+    recent[#recent+1]={kind=kind,details=tostring(details or ''),floor=state.floor,time=os.time()}
+    if #recent>40 then table.remove(recent,1) end
+    state.run_counts=state.run_counts or {}
+    state.run_counts[kind]=(state.run_counts[kind] or 0)+1
+    if EPISODE and EPISODE.on_event then timed('python',pcall,EPISODE.on_event,kind,tostring(details or ''),state.floor,state.framecount) end
+    if not recorder.enabled or not recorder.handle then return end
+    recorder.seq=recorder.seq+1
+    local px,py=pos();local gx,gy=stairs()
+    local line=string.format('%d,%d,%d,%s,%d,%d,%d,%d,%s,%s\n',
+        recorder.seq,state.framecount,state.floor,record_safe(kind),px,py,gx,gy,
+        record_safe(details),record_safe(record_enemies()))
+    recorder.handle:write(line)
+    recorder.handle:flush()
+end
+local function record_dump(name,addr,len)
+    if not recorder.enabled then return end
+    local filename=recorder.prefix..string.format('_floor_%02d_%s.bin',state.floor,name)
+    local f,err=io.open(filename,'wb')
+    if not f then log('RECORDER: Snapshot gescheitert: '..tostring(err));return end
+    -- Byte-String-Blöcke vermeiden 8192 einzelne Datei-Writes.
+    local chunk={}
+    for i=0,len-1 do
+        chunk[#chunk+1]=string.char(r(addr+i))
+        if #chunk>=512 then
+            f:write(table.concat(chunk));chunk={}
+        end
+    end
+    if #chunk>0 then f:write(table.concat(chunk)) end
+    f:close()
+end
+-- 24.11. [Nutzer]: Beim Verlassen einer Etage jede noch geschlossene Truhe mit Inhalt und letztem
+-- Ablehnungsgrund protokollieren (Truhenwahl memory.why). Nur Protokoll, kein Verhalten.
+local function report_left_chests()
+    local loot=state.loot
+    if not loot or loot.last_floor~=state.floor or not loot.last_chests then return end
+    for _,c in ipairs(loot.last_chests) do
+        if c.valid and not c.open then
+            local why=loot.why and loot.why[c.index]
+            record_event('chest_left',string.format('index=%d;%s;blue=%d;why=%s',c.index,tostring(c.name),
+                c.blue and 1 or 0,why or (loot.selected==c.index and 'target' or 'not_best')))
+        end
+    end
+    loot.last_chests=nil
+end
+-- 28.11. Speicherstand in der Tiefe (siehe CHECKPOINT_*). Nur Eingaben-frei: savestate.save.
+local function checkpoint_maybe()
+    if not CFG.CHECKPOINT_FROM or not savestate or not savestate.save then return end
+    local df=state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1
+    if not df or df<CFG.CHECKPOINT_FROM or (df-CFG.CHECKPOINT_FROM)%CFG.CHECKPOINT_EVERY~=0 then return end
+    state.checkpoints=state.checkpoints or {}
+    if state.checkpoints[df] then return end
+    state.checkpoints[df]=true
+    -- 29.11. [DE-Lauf 230426]: monitor_module ist hier noch nicht definiert (lokal weiter unten) ->
+    -- Fehler, still abgefangen, Etage 40/50 nie gespeichert. Jetzt ueber state.decode (spaeter gesetzt).
+    if not state.decode then record_event('checkpoint_skipped','floor='..df..';reason=no_decoder');return end
+    local okd,o=pcall(state.decode)
+    if not okd or not o or not o.party_valid or o.battle then
+        record_event('checkpoint_skipped','floor='..df..';reason=state');return
+    end
+    local hp,mx,down=0,0,0
+    for _,c in ipairs(o.party) do
+        hp=hp+c.hp;mx=mx+c.max_hp
+        if c.hp==0 or math.floor(c.status/4)%2==1 then down=down+1 end
+    end
+    if down>0 or mx==0 or hp/mx<CFG.CHECKPOINT_MIN_HP then
+        record_event('checkpoint_skipped',string.format('floor=%d;reason=health;down=%d;hp=%d/%d',df,down,hp,mx))
+        log(string.format('Speicherstand Etage %d ausgelassen (Gefallene %d, KP %d/%d).',df,down,hp,mx))
+        return
+    end
+    local path=CFG.CHECKPOINT_PREFIX..df..'.State'
+    local src=io.open(path,'rb')
+    if src then
+        local data=src:read('*a');src:close()
+        local dst=io.open(path..'.prev','wb');if dst then dst:write(data);dst:close() end
+    end
+    local ok=pcall(savestate.save,path)
+    local check=ok and io.open(path,'rb')
+    if not check then record_event('checkpoint_failed','floor='..df);log('Speicherstand Etage '..df..' NICHT gespeichert.');return end
+    check:close()
+    local cap=o.capsule or {}
+    local f=io.open(path..'.txt','w')
+    if f then
+        f:write(string.format('floor=%d\nfloor_raw=%d\nsaved=%s\nhp=%d/%d\ncapsule=%s:%s\nchecklist=%s\n',df,r(0x1E696),
+            os.date('%Y-%m-%d %H:%M:%S'),hp,mx,tostring(cap.id),tostring(cap.form),tostring(state.checklist_text or '')))
+        f:close()
+    end
+    record_event('checkpoint_saved',string.format('floor=%d;hp=%d/%d;capsule=%s:%s',df,hp,mx,tostring(cap.id),tostring(cap.form)))
+    log('Speicherstand Etage '..df..' gespeichert.')
+end
+local function record_floor(reason)
+    if reason=='header_change' or reason=='stairs' then
+        local ok,err=pcall(checkpoint_maybe)
+        if not ok then
+            record_event('checkpoint_failed','error='..tostring(err):gsub('[,\r\n]',' '))
+            log('Speicherstand: Fehler '..tostring(err))
+        end
+    end
+    if not recorder.enabled then return end
+    record_dump('field_grid',0x4000,8192)
+    record_dump('cave_header',0x1E6A0,256)
+    record_dump('room_grid',0x1EA00,256)
+    record_dump('shape_grid',0x1EB00,256)
+    record_dump('actors',0x05F0,512)
+    record_event('floor_start',reason)
+    record_dump('field_encounters_candidate',0x1F756,320)
+    record_dump('cave_encounter_selectors_candidate',0x1F966,32)
+    log('RECORDER: Etage '..state.floor..' gespeichert')
+end
+local function record_start()
+    if not CFG.RUN_RECORD then return end
+    local suffix
+    if os and os.date then suffix=os.date('%Y%m%d_%H%M%S') else suffix='manual' end
+    local basename=CFG.RUN_ROOT..'run_'..suffix
+    -- bei Neustart in derselben Sekunde eine vorhandene Datei niemals ueberschreiben
+    for i=0,99 do
+        local candidate=basename..(i>0 and ('_'..i) or '')
+        local existing=io.open(candidate..'_events.csv','r')
+        if existing then existing:close() else
+            local f,err=io.open(candidate..'_events.csv','w')
+            if f then
+                recorder.prefix=candidate;recorder.handle=f;recorder.enabled=true
+                f:write('seq,frame,floor,kind,x,y,stair_x,stair_y,details,enemies\n')
+                f:flush()
+                log('RECORDER: '..candidate..'_events.csv')
+                return
+            else
+                log('RECORDER nicht aktiviert: '..tostring(err))
+                return
+            end
+        end
+    end
+    log('RECORDER: Kein freier Dateiname')
+end
+
+local function is_enemy_risk(x,y,enemies,level,avoid_deadly)
+    if avoid_deadly then
+        for _,e in ipairs(enemies) do if e.deadly and md(x,y,e.x,e.y)<=1 then return true end end
+    end
+    if level==0 then return false end
+    for _,e in ipairs(enemies) do
+        local dist=md(x,y,e.x,e.y)
+        -- 19.11. gefaehrliche Trupps (Gedaechtnis) mit einem Feld mehr Abstand.
+        local extra=e.dangerous and 1 or 0
+        if dist<=extra or (level==2 and dist<=1+extra) then return true end
+    end
+    return false
+end
+
+
+-- Robuste Breitensuche: bei 8064 Zellen schnell, keine Heap-/Prioritaetsfehler.
+-- Passierbarkeit streng, erst im zweiten Versuch optional unbekannte 20-Spuren.
+-- Nur die erste Aktion der gefundenen Route wird ausgefuehrt; dann erneut planen.
+local function route(sx,sy,gx,gy)
+    if not valid(sx,sy) or not valid(gx,gy) then
+        return nil,'Koordinaten ungueltig'
+    end
+    if not in_map_region(sx,sy) or not in_map_region(gx,gy) then
+        return nil,'Start oder Treppe ausserhalb der abgeleiteten Kartenregion'
+    end
+    local start,target=key(sx,sy),key(gx,gy)
+    if start==target then return {},nil end
+    local enemies,n_enemy=enemy_map()
+    local function search(allow_unknown20,enemy_safety,avoid_deadly)
+        local queue={{x=sx,y=sy,id=start}}
+        local head=1
+        local seen={[start]=true}
+        local came,stepdir={},{}
+        local explored=0
+        while head<=#queue do
+            local p=queue[head];head=head+1;explored=explored+1
+            if p.id==target then
+                local path={}
+                local id=target
+                while id~=start do
+                    if not stepdir[id] or not came[id] then
+                        return nil,explored,'Pfad-Rekonstruktion fehlgeschlagen'
+                    end
+                    table.insert(path,1,stepdir[id])
+                    id=came[id]
+                end
+                return path,explored,nil
+            end
+            for _,dir in ipairs(DIRS) do
+                local nx,ny=p.x+dir.dx,p.y+dir.dy
+                if in_map_region(nx,ny) and edge_allowed(p.x,p.y,nx,ny,dir)
+                    and not edge_is_blocked(p.x,p.y,dir)
+                    and not state.danger_edges[edgekey(p.x,p.y,dir)] then
+                    local dest=basetile(tile(nx,ny))
+                    local isgoal=(nx==gx and ny==gy)
+                    local allowed=isgoal or is_door_lane(nx,ny)
+                        or (CFG.EDGE_WALLS and (walk_tile(tile(nx,ny)) or is_door_portal(nx,ny)))
+                        or (is_door_portal(nx,ny) and (dest==0x00 or dest==0x10 or dest==0x20))
+                        or dest==0x00 or dest==0x08 or dest==0x18
+                        or (top_edge_10(nx,ny) and top_edge_step(p.x,p.y,nx,ny,dir))
+                        or (allow_unknown20 and dest==0x20)
+                    local nid=key(nx,ny)
+                    if allowed and not seen[nid] and (isgoal or not is_enemy_risk(nx,ny,enemies,enemy_safety,avoid_deadly)) then
+                        seen[nid]=true
+                        came[nid]=p.id
+                        stepdir[nid]=dir
+                        queue[#queue+1]={x=nx,y=ny,id=nid}
+                    end
+                end
+            end
+        end
+        return nil,explored,nil
+    end
+    -- Alle Risikostufen abwaegen, statt immer die strengste erfolgreiche
+    -- BFS zu waehlen. Sonst kann der Weg nach EINEM Schritt von 41 auf
+    -- 90 springen und unmittelbar wieder zurueck zeigen (Routenflattern).
+    -- Jede BFS liefert fuer sich einen kuerzesten ungewichteten Weg.
+    -- Der Vergleich zwischen den Risikostufen ist eine explizite Heuristik.
+    local candidates={}
+    local explored={}
+    for _,safety in ipairs({2,1,0}) do
+        local p,n=search(false,safety)
+        explored[safety]=n
+        if p then candidates[#candidates+1]={path=p,safety=safety,unknown=false} end
+        -- Kantenwaende: kein 20-Fallback noetig (20 ist regulaerer Boden) -> halbe Suchzeit.
+        if not CFG.EDGE_WALLS then
+            local fallback,n2=search(true,safety)
+            explored['fallback'..safety]=n2
+            if fallback then candidates[#candidates+1]={path=fallback,safety=safety,unknown=true} end
+        end
+    end
+    -- 26.11. [Nutzer]: Gibt es einen Weg um einen toedlichen Trupp herum, diesen nehmen (Lauf 102644
+    -- Etage 30: Gigatruhe stand still neben dem Treppenweg). Zusaetzlicher Kandidat ohne Felder neben
+    -- toedlichen Trupps; Wege daran vorbei bekommen DEADLY_ROUTE_PENALTY. Ohne Umweg wie bisher
+    -- (Ausweichen/Schwingen, nach DEADLY_GUARD_LIMIT hindurch).
+    local deadly_list={}
+    for _,e in ipairs(enemies) do if e.deadly then deadly_list[#deadly_list+1]=e end end
+    local guard_active=CFG.DEADLY_GUARD and #deadly_list>0 and (state.deadly_guard or 0)<CFG.DEADLY_GUARD_LIMIT
+    if guard_active then
+        local p=search(false,0,true)
+        if p then candidates[#candidates+1]={path=p,safety=0,unknown=false,around=true} end
+    end
+    local function touches_deadly(path)
+        local cx,cy=sx,sy
+        for k,d in ipairs(path) do
+            cx,cy=cx+d.dx,cy+d.dy
+            if k<#path then
+                for _,e in ipairs(deadly_list) do if md(cx,cy,e.x,e.y)<=1 then return true end end
+            end
+        end
+        return false
+    end
+    local best,bestscore=nil,math.huge
+    for _,c in ipairs(candidates) do
+        local score=#c.path
+        if guard_active and touches_deadly(c.path) then score=score+CFG.DEADLY_ROUTE_PENALTY end
+        if c.safety==1 then score=score+CFG.RISK_NEAR_PENALTY
+        elseif c.safety==0 then score=score+CFG.RISK_ON_PENALTY end
+        if c.unknown then score=score+CFG.FALLBACK_20_PENALTY end
+        local first=c.path[1]
+        if first and state.last_move_from
+            and sx+first.dx==state.last_move_from.x
+            and sy+first.dy==state.last_move_from.y then
+            score=score+CFG.REVERSE_STEP_PENALTY
+        end
+        if score<bestscore then best=c;bestscore=score end
+    end
+    if best then
+        if monitor then
+            local spawnx,spawny=spawn()
+            monitor.set_plan({action=best.path[1] and best.path[1].name or 'Treppe abwarten',
+                steps=#best.path,score=bestscore,safety=best.safety,unknown=best.unknown,x=sx,y=sy,
+                signature=string.format('%d,%d/%d,%d',gx,gy,spawnx,spawny)})
+        end
+        state.safety_mode=best.safety
+        if state.actions==0 then
+            log(string.format('Pfadtest: %d Schritte, Risiko=%d, unbekannte20=%s, Score=%.1f',
+                #best.path,best.safety,tostring(best.unknown),bestscore))
+        end
+        if state.last_plan_safety~=best.safety or state.last_plan_unknown~=best.unknown then
+            if best.safety<2 or best.unknown then
+                log(string.format('Routenwahl: %d Schritte, Risikostufe %d, 20-Fallback=%s',
+                    #best.path,best.safety,tostring(best.unknown)))
+            end
+            state.last_plan_safety=best.safety
+            state.last_plan_unknown=best.unknown
+        end
+        return best.path,nil
+    end
+    local nstrict=explored[2] or 0
+    local nrelaxed=explored.fallback2 or 0
+    local nadj=explored.fallback1 or 0
+    local nrisky=explored.fallback0 or 0
+    local n_enemy=#enemies
+    local err,err2=nil,nil
+    log(string.format('DIAGNOSE: Kein Pfad; strikt=%d, Fallback=%d, ohne Nachbarzone=%d, Risiko=%d Knoten, Starttile=%02X, Ziel=%02X, Tuerspuren=%d, Gegner=%d',
+        nstrict,nrelaxed,nadj,nrisky,tile(sx,sy) or 0,tile(gx,gy) or 0,state.doorcount,n_enemy))
+    for _,dir in ipairs(DIRS) do
+        local nx,ny=sx+dir.dx,sy+dir.dy
+        if valid(nx,ny) then
+            log(string.format('  Nachbar %s: (%d,%d) tile=%02X door=%s edge=%s blocked=%s',
+                dir.name,nx,ny,tile(nx,ny) or 0,
+                tostring(is_door_lane(nx,ny)),tostring(edge_allowed(sx,sy,nx,ny,dir)),
+                tostring(edge_is_blocked(sx,sy,dir))))
+        end
+    end
+    return nil,err or err2 or 'Kein erreichbarer Pfad (auch mit Fallback)'
+end
+
+-- Schon aus v3: Down halten, Down+A kurz bestaetigen.
+-- Nicht jedes Fluchtmenue muss gleich funktionieren, daher begrenzte Versuche.
+local function flee()
+    state.battles=state.battles+1
+    state.last='KAMPF: Fluchtversuch'; log('Kampf '..state.battles..' | Flucht')
+    record_event('battle_start',(state.last_battle_origin or '')..ip_probe()..battle_flags())
+    wait_battle(CFG.FLIGHT_START_DELAY)
+    ensure_not_dead('Kampfstart')
+    if not battle() then return true end
+    for attempt=1,CFG.FLIGHT_MAX_TRIES do
+        hold({Down=true},CFG.FLIGHT_DOWN_FRAMES)
+        hold({Down=true,A=true},CFG.FLIGHT_CONFIRM_FRAMES)
+        wait_battle(CFG.FLIGHT_WAIT_FRAMES)
+        if not battle() then
+            log('Kampf nach Fluchtversuch '..attempt..' beendet (Ausgang nicht eindeutig)')
+            record_event('battle_end','escape_input_cycles='..attempt..ip_probe()..battle_flags())
+            idle(35)
+            ensure_not_dead('Fluchtversuch')
+            return true
+        end
+        log('Fluchtversuch '..attempt..' ohne Ende des Kampfmarkers')
+        record_event('escape_input_cycle','cycle='..attempt)
+    end
+    error('Flucht nicht bestaetigt; Bot aus Sicherheitsgruenden angehalten.')
+end
+
+-- A-Angriff fuer die Vierergruppe. Menueabfolge ist durch Nutzer getestet,
+-- aber die Tasten werden nicht mit dem Kampfrunden-Zustand synchronisiert:
+-- deshalb nur eine experimentelle Erstversion mit Obergrenzen.
+local function battle_species()
+    local ids={}
+    for i=0,5 do
+        local p=r(0x0A6E+2*i)+256*r(0x0A6F+2*i)
+        if p>=0x0BAD and p<=0x1C00 and r(p+0x11)+256*r(p+0x12)>0 then ids[#ids+1]=r(p+0x50) end
+    end
+    return ids
+end
+-- 26.11. Ein Fluchtversuch. from_wheel: erst B vom Befehlsrad der ersten Figur zurueck ins Startmenue.
+local function flee_attempt(n,from_wheel)
+    if from_wheel then
+        local ctl=state.battle_control
+        if not (ctl and ctl.await_input) then return false end
+        local okw,seen=pcall(ctl.await_input,CFG.ATTACK_WHEEL_WAIT*3)
+        -- Nur am Rad der ersten Eingabe (Schritt 0): B dort fuehrt ins Startmenue, sonst zur Vorfigur.
+        if not okw or seen~='wheel' or r(0x1BE8)~=0 then
+            record_event('flee_skipped','attempt='..n..';seen='..tostring(seen)..';step='..r(0x1BE8))
+            return false
+        end
+        hold({B=true},3);idle(CFG.FLEE_B_SETTLE)
+        if not battle() then return true end
+        if ctl.at_wheel() then
+            record_event('flee_skipped','attempt='..n..';b_not_accepted')
+            return false
+        end
+    end
+    record_event('flee_attempt','attempt='..n..';wheel='..(from_wheel and 1 or 0))
+    hold({Down=true},CFG.FLIGHT_DOWN_FRAMES)
+    hold({Down=true,A=true},CFG.FLIGHT_CONFIRM_FRAMES)
+    idle(60)
+    local ctl=state.battle_control
+    for _=1,CFG.FLEE_RESOLVE_MAX do
+        if not battle() then return true end
+        -- neues Befehlsrad der ersten Figur = Flucht misslungen, naechste Runde
+        if ctl and ctl.at_wheel and ctl.at_wheel() and r(0x1BE8)==0 then return false end
+        idle(1)
+    end
+    return not battle()
+end
+local function attack_combat()
+    state.battles=state.battles+1
+    state.last='KAMPF: Angreifen (A)'
+    log('Kampf '..state.battles..' | A-Angriff (experimentell)')
+    record_event('battle_start','attack;origin='..(state.last_battle_origin or '')..ip_probe()..battle_flags())
+    if state.on_battle_start then pcall(state.on_battle_start) end
+    if state.battle_control and state.battle_control.begin_battle then pcall(state.battle_control.begin_battle) end
+    local function battle_done(reason) if state.on_battle_end then pcall(state.on_battle_end,reason) end end
+    wait_battle(CFG.ATTACK_START_DELAY)
+    if not battle() then battle_done('start_wait') end
+    ensure_not_dead('Kampfstart')
+    if not battle() then
+        record_event('battle_end','battle_ended_during_start_wait'..ip_probe()..battle_flags())
+        return true
+    end
+    local fleeing=false
+    -- 28.11. [Nutzer, DE-Lauf 27.11. Etage 29 Gigatruhe]: Kam der Bot nach der letzten Flucht nicht
+    -- weg (Rueckzug 0 Schritte bzw. Kontakt wieder am selben Fleck), bringt eine weitere Flucht nur
+    -- einen Treffer mehr -> kaempfen. 28.11. [Nutzer]: kein Heilmenue direkt daneben (siehe heal_blocked).
+    local stuck=false
+    do
+        local lf=state.last_flee
+        -- 28.11. [DE-Lauf 204429 Etage 44, Ninja]: nur wenn der Rueckzug 0 Schritte machte. Ist der
+        -- Trupp hinterhergelaufen (Rueckzug 4 Schritte), ist erneutes Fliehen weiter moeglich.
+        if lf and lf.floor==state.floor and lf.moved==0 then
+            local px,py=pos()
+            stuck=md(px,py,lf.x,lf.y)<=1
+        end
+    end
+    if CFG.FLEE_DEADLY and state.battle_deadly and (state.flees_floor or 0)<CFG.FLEE_MAX_PER_FLOOR then
+        local ids=battle_species()
+        local deadly,loss=state.battle_deadly(ids)
+        local speed=deadly and state.enemy_fast and state.enemy_fast(ids) or nil
+        if deadly and stuck then
+            record_event('flee_skipped',string.format('species=%s;loss=%.2f;reason=stuck',table.concat(ids,'/'),loss or -1))
+            log('TOEDLICHER TRUPP, aber nach der letzten Flucht kein Wegkommen: kaempfen.')
+        elseif deadly and speed and speed>=CFG.FAST_ENEMY_TILES then
+            -- 28.11. [Nutzer]: schnelle Trupps holen uns nach der Flucht ohnehin ein -> gleich alles raushauen.
+            record_event('flee_skipped',string.format('species=%s;loss=%.2f;reason=fast;tiles=%.2f',table.concat(ids,'/'),loss or -1,speed))
+            log(string.format('TOEDLICHER, SCHNELLER TRUPP (%.1f Felder je Bewegung): nicht fliehen, alles raushauen.',speed))
+        elseif deadly then
+            fleeing=true
+            log('TOEDLICHER TRUPP im Kampf ('..table.concat(ids,'/')..'): Flucht.')
+            record_event('flee_decision',string.format('species=%s;loss=%.2f',table.concat(ids,'/'),loss or -1))
+        end
+    end
+    local flee_tries=0
+    local function after_flee()
+        state.flees_floor=(state.flees_floor or 0)+1
+        state.just_fled=true
+        battle_done('fled')
+        idle(35)
+        ensure_not_dead('Flucht')
+        record_event('battle_end','fled;tries='..flee_tries..';result='..r(0x1F8A2)..ip_probe()..battle_flags())
+        log('Flucht gelungen (Versuch '..flee_tries..').')
+        return true
+    end
+    if fleeing then
+        flee_tries=1
+        if flee_attempt(1,false) then return after_flee() end
+    end
+    -- Bei langen Animationsketten koennen Eingabezyklen ins Leere laufen.
+    -- Die Obergrenze ist deshalb bewusst hoeher; Sieg/Tod wird separat
+    -- ueber das Ende des Kampfmarkers und den Ausgangsteleporter geprueft.
+    for cycle=1,CFG.ATTACK_MAX_CYCLES do
+        local presses = (cycle==1) and CFG.ATTACK_FIRST_ROUND_A or CFG.ATTACK_NEXT_ROUND_A
+        if fleeing and flee_tries<CFG.FLEE_MAX_TRIES and battle() then
+            flee_tries=flee_tries+1
+            if flee_attempt(flee_tries,true) then return after_flee() end
+            if not battle() then break end
+            if flee_tries>=CFG.FLEE_MAX_TRIES then
+                record_event('flee_failed','tries='..flee_tries);log('Flucht misslungen: es wird gekaempft.')
+            end
+        end
+        for _=1,presses do
+            if not battle() then break end
+            -- 15.11. Kampfcontroller: steht ein Befehlsrad offen, darf er Heilung auf alle,
+            -- Zorn-Attacke oder Sog eingeben; sonst wie bisher ein einzelnes A.
+            local acted=false
+            local ctl=state.battle_control
+            if ctl and ctl.enabled then
+                -- 22.11.: erst auf ein offenes Befehlsrad/eine Zielwahl warten (begrenzt), sonst
+                -- ging das blinde A oft als Angriff durch, bevor der Controller gefragt wurde.
+                local okw,seen=pcall(ctl.await_input,CFG.ATTACK_WHEEL_WAIT)
+                if okw and seen=='target' and r(0x24)==0x82 then
+                    -- Zielcursor beim Standardangriff (Vorarbeit Zielwahl: Cursor -> Gegnerplatz),
+                    -- je Figur und Runde nur einmal.
+                    local key=string.format('%d:%d:%d',cycle,r(0xD5)+256*r(0xD6),r(0x26))
+                    if state.last_attack_target~=key then
+                        state.last_attack_target=key
+                        record_event('attack_target',string.format('cursor=%d;side=%02X',r(0x26),r(0x27)))
+                    end
+                end
+                local ok,res=pcall(ctl.turn)
+                if not ok then
+                    ctl.enabled=false;ctl.disabled_reason=tostring(res) -- naechster Kampf: begin_battle
+                    record_event('battle_control_off',tostring(res));log('Kampfcontroller aus: '..tostring(res))
+                elseif res=='acted' then acted=true end
+            end
+            if not acted and battle() then
+                hold({A=true},CFG.ATTACK_A_PRESS_FRAMES)
+                idle(CFG.ATTACK_A_RELEASE_FRAMES)
+            end
+        end
+        if not battle() then break end
+        wait_battle(CFG.ATTACK_ROUND_WAIT)
+        if not battle() then break end
+        if cycle==1 or cycle%5==0 then
+            log('Kampf aktiv nach Eingabezyklus '..cycle..' (keine bestaetigte Spielrunde)')
+            record_event('attack_cycle','cycle='..cycle)
+        end
+    end
+    -- 26.11.: Kampfergebnis 7F:F8A2=2 (Flucht, US-Quelle; DE: Lauf 173118 result=2) -> als Flucht werten.
+    if fleeing and not battle() and r(0x1F8A2)==2 then return after_flee() end
+    battle_done(battle() and 'timeout' or 'end')
+    if battle() then
+        record_event('attack_timeout','cycles='..CFG.ATTACK_MAX_CYCLES)
+        error('A-Angriff: Kampfmarker bleibt aktiv; Sicherheitsstopp nach maximalen Eingabezyklen.')
+    end
+    -- Level-Up / EP-Texte koennen nach dem Kampfmarker erscheinen.
+    -- Kurzer A-Hold; anschließend Controller freigeben, damit kein A-Dauerfeuer
+    -- auf der Feldkarte Truhen oder Dialoge oeffnet.
+    hold({A=true},CFG.ATTACK_RESULTS_HOLD_A)
+    idle(25)
+    ensure_not_dead('Kampfende')
+    record_event('battle_end','attack;result_unverified'..ip_probe()..battle_flags())
+    log('Kampfmarker beendet; A fuer Ergebnis/Level-Up gehalten. Sieg nicht separat verifiziert.')
+    return true
+end
+local function resolve_battle()
+    if CFG.COMBAT_MODE=='attack' then
+        state.just_fled=false
+        local res=attack_combat()
+        if state.just_fled then
+            state.just_fled=false
+            -- Fluchtkontakte zaehlen nicht als "Kampf ohne Vorankommen" an dieser Kante.
+            local k=state.last_encounter_key
+            if k and state.attack_repeat[k] then state.attack_repeat[k]=math.max(0,state.attack_repeat[k]-1) end
+            if state.flee_retreat then pcall(state.flee_retreat) end
+        end
+        return res
+    end
+    return flee()
+end
+
+local function remember_encounter()
+    local a=state.last_move_attempt
+    if CFG.COMBAT_MODE=='attack' then
+        if a then
+            local k=tostring(key(a.x,a.y))..'/'..a.dir
+            state.attack_repeat[k]=(state.attack_repeat[k] or 0)+1
+            state.last_encounter_key=k
+            state.last_battle_origin=string.format('%d:%d:%s:%d:%d',a.x,a.y,a.dir,a.tx,a.ty)
+            record_event('attack_encounter',state.last_battle_origin)
+            if state.attack_repeat[k]>CFG.ATTACK_MAX_SAME_EDGE then
+                error('Mehrfacher Kampf an derselben Kante ohne Vorankommen; Sicherheitsstopp.')
+            end
+            state.last_move_attempt=nil
+        end
+        return
+    end
+    if not a or not CFG.REMEMBER_BATTLE_EDGES then return end
+    local px,py=pos()
+    -- Nur die zuletzt angesteuerte Kante markieren, wenn Maxim am Ausgangspunkt
+    -- blieb oder im Kampf darauf zurueckgesetzt wurde. Bei Vorwaertsbewegung
+    -- waere die Kante nicht notwendigerweise die Ursache.
+    if px~=a.x or py~=a.y then
+        record_event('encounter_unlocated','last='..a.x..':'..a.y..':'..a.dir)
+        state.last_move_attempt=nil
+        return
+    end
+    local k=tostring(key(a.x,a.y))..'/'..a.dir
+    local n=(state.danger_edges[k] or 0)+1
+    state.danger_edges[k]=n
+    state.last_battle_origin=string.format('%d:%d:%s:%d:%d',a.x,a.y,a.dir,a.tx,a.ty)
+    log('GEGNER-ENGSTELLE: Kante '..state.last_battle_origin..' nach Kampf gesperrt; alternative Route suchen.')
+    record_event('encounter_edge_blocked',state.last_battle_origin)
+    state.last_move_attempt=nil
+end
+
+local function grass_cut(x,y,dir)
+    local epoch=state.input_epoch
+    local tx,ty=x+dir.dx,y+dir.dy
+    local before=tile(tx,ty)
+    if before~=0x08 and before~=0x18 and before~=0x28 and before~=0x38 then return true end
+    state.last='Gras bei '..tx..','..ty
+    log(string.format('Gras %d,%d (%02X): B',tx,ty,before))
+    -- Antippen der Richtung richtet Maxim aus (kann je nach Eingabetiming bewegen).
+    hold({[dir.name]=true},CFG.GRASS_TURN_FRAMES)
+    idle(5)
+    if state.input_epoch~=epoch or field_input_blocked() or battle() then return false end
+    local nx,ny=pos()
+    if nx~=x or ny~=y then return true end -- bewegt: naechste Runde neu planen
+    hold({B=true},CFG.GRASS_B_FRAMES) -- SNES B, unabhaengig von Tastaturbelegung
+    idle(CFG.GRASS_WAIT_FRAMES)
+    local after=tile(tx,ty)
+    if after==0x08 or after==0x18 or after==0x28 or after==0x38 then
+        log('Gras noch da; erneut pruefen. (B in BizHawk belegt?)')
+        return false
+    end
+    log(string.format('Gras entfernt: %02X -> %02X',before,after or 0))
+    record_event('grass_cut',string.format('%d:%d',tx,ty))
+    return true
+end
+
+local function do_move(dir,gx,gy)
+    if field_input_blocked() then return 'paused' end
+    local epoch=state.input_epoch
+    local chest_mask=r(0x1E733)
+    local function interrupted()
+        return state.input_epoch~=epoch or r(0x1E733)~=chest_mask or field_input_blocked()
+    end
+    local x,y=pos()
+    local tx,ty=x+dir.dx,y+dir.dy
+    if not valid(tx,ty) then return 'blocked' end
+    local v=tile(tx,ty)
+    state.last_move_attempt={x=x,y=y,tx=tx,ty=ty,dir=dir.name}
+    if v==0x08 or v==0x18 or v==0x28 or v==0x38 then
+        grass_cut(x,y,dir)
+        if battle() then return 'battle' end
+        if interrupted() then return 'paused' end
+        local nx,ny=pos()
+        if nx~=x or ny~=y then return 'moved' end
+        if grass_tile(tile(tx,ty)) and tile(tx,ty)%2==0 then
+            return 'retry'
+        end
+    end
+    state.last='Laufen '..dir.name
+    -- Bei 0x20 (oft Tueren, gelegentlich Wand) wiederholte, getrennte
+    -- Bewegungspulse. Die Tueroeffnung und der eigentliche Schritt koennen
+    -- zwei getrennte Tasteneingaben erfordern.
+    local tries=(basetile(v)==0x20 or is_door_connector(tx,ty)) and CFG.DOOR_EXTRA_TRIES or 2
+    for attempt=1,tries do
+        for _=1,CFG.MOVE_HOLD_MAX do
+            frame({[dir.name]=true})
+            if battle() then return 'battle' end
+            if interrupted() then return 'paused' end
+            local nx,ny=pos()
+            if nx~=x or ny~=y then
+                idle(CFG.RELEASE_FRAMES)
+                return 'moved'
+            end
+        end
+        idle(CFG.DOOR_WAIT_FRAMES)
+        if battle() then return 'battle' end
+        if interrupted() then return 'paused' end
+        local nx,ny=pos()
+        if nx~=x or ny~=y then return 'moved' end
+        if basetile(v)==0x20 then
+            log(string.format('Tuer/Wand? bei (%d,%d), Versuch %d/%d, Zielwert=%02X',
+                tx,ty,attempt,tries,tile(tx,ty) or 0))
+        end
+    end
+    -- Bewegungsfehler nicht mit A uebergehen: Truhen und Dialoge werden
+    -- ausschliesslich durch ihre jeweiligen Controller bedient.
+    if interrupted() then return 'paused' end
+    return 'blocked'
+end
+
+
+-- 26.11. [Nutzer]: nach gelungener Flucht bis zu FLEE_RETREAT_STEPS Schritte weg von toedlichen
+-- Trupps in der Naehe (jeder Schritt muss den Abstand zum naechsten vergroessern), erst dann heilen.
+state.flee_retreat=function()
+    local function nearest(x,y)
+        local best
+        for i=8,39 do
+            if r(0x0622+i)==0x00 then
+                local ex,ey=r(0x06BA+i),r(0x06E2+i)
+                if in_map_region(ex,ey) and md(x,y,ex,ey)<=4 then
+                    local d=md(x,y,ex,ey)
+                    if not best or d<best then best=d end
+                end
+            end
+        end
+        return best
+    end
+    local moved=0
+    for _=1,CFG.FLEE_RETREAT_STEPS do
+        if battle() or field_input_blocked() then break end
+        local x,y=pos()
+        local here=nearest(x,y)
+        if not here then break end
+        local opts={}
+        for _,dir in ipairs(DIRS) do
+            local nx,ny=x+dir.dx,y+dir.dy
+            local d=nearest(nx,ny)
+            if valid(nx,ny) and (d==nil or d>here) then opts[#opts+1]={dir=dir,d=d or 99} end
+        end
+        table.sort(opts,function(a,b) return a.d>b.d end)
+        local stepped=false
+        for _,o in ipairs(opts) do
+            local gx,gy=stairs()
+            local res=do_move(o.dir,gx,gy)
+            if res=='moved' then stepped=true;moved=moved+1;break end
+            if res=='battle' or res=='paused' then break end
+        end
+        if not stepped then break end
+    end
+    local x,y=pos()
+    record_event('flee_retreat',string.format('steps=%d;x=%d;y=%d',moved,x,y))
+    log('Nach der Flucht '..moved..' Schritt(e) vom Trupp weg.')
+    state.last_flee={floor=state.floor,x=x,y=y,moved=moved}
+end
+
+local function signature()
+    local gx,gy=stairs();local sx,sy=spawn()
+    return string.format('%d,%d/%d,%d',gx,gy,sx,sy)
+end
+-- Verstecktes Heilfeld (12.11.). Nur Lesen: Header-Position, Kachel, Partywerte.
+local HEAL_TILE_TILES={[0x08]=true,[0x18]=true,[0x00]=true,[0x10]=true}
+local function heal_tile()
+    if not CFG.AUTO_HEAL_TILE then return nil,'disabled' end
+    local hx,hy=r(0x1E6AD),r(0x1E6AE)
+    if hx==0xFF and hy==0xFF then return nil,'none' end
+    if not valid(hx,hy) or not in_map_region(hx,hy) then return nil,'invalid_position' end
+    local key=signature()..':'..hx..':'..hy
+    if state.heal_tiles_used[key] then return nil,'used' end
+    -- Gras vor dem Schnitt, Boden/Oberrand danach. Alles andere: kein Ziel.
+    if not HEAL_TILE_TILES[tile(hx,hy)] then return nil,'unexpected_tile' end
+    return hx,hy,key
+end
+local function party_hp()
+    local hp,mx,low=0,0,1
+    for i=0,math.min(r(0x0A7A),4)-1 do
+        local id=r(0x0A7B+i);local p=r(0x0A80+2*i)+256*r(0x0A81+2*i)
+        if id<=6 and p==0x0BAD+id*0xBE then
+            local h=r(p+0x11)+256*r(p+0x12);local m=r(p+0x25)+256*r(p+0x26)
+            local fallen=h==0 or math.floor(r(p+0x0F)/4)%2==1
+            if m>0 and not fallen then hp=hp+h;mx=mx+m;low=math.min(low,h/m) end
+        end
+    end
+    return hp,mx,low
+end
+-- 14.11. Blickrichtung je Actor-Slot [DE gemessen]: 0 unten, 2 links, 4 oben, 6 rechts.
+local FACING={[0]={dx=0,dy=1},[2]={dx=-1,dy=0},[4]={dx=0,dy=-1},[6]={dx=1,dy=0}}
+local function facing(slot) return FACING[r(0x0692+slot)],r(0x0692+slot) end
+-- Fuer Kampfprotokolle: Maxims Blickrichtung und die der Gegner im Abstand <=1.
+local function contact_facing()
+    local x,y=r(0x06BA),r(0x06E2)
+    local parts={'p:'..r(0x0692)}
+    for i=8,39 do
+        if r(0x0622+i)==0x00 then
+            local ex,ey=r(0x06BA+i),r(0x06E2+i)
+            if math.abs(ex-x)+math.abs(ey-y)<=1 then
+                parts[#parts+1]=string.format('%d:%d,%d:%d',i,ex-x,ey-y,r(0x0692+i))
+            end
+        end
+    end
+    return ';facing='..table.concat(parts,'|')
+end
+-- Gegnerjagd: liefert Ziel und Pfad aus der vorhandenen Truhen-Wegsuche (kein Zusatz-BFS
+-- je Gegner). Nur Fruehphase, gute Gesundheit, begrenzte Zuege.
+local CORE_IDS={}
+for _,id in ipairs(CFG.HUNT_CORE_IDS or {}) do CORE_IDS[id]=true end
+-- Feld-Slots, deren Gegnergruppe eine Core-Art enthaelt (Slot -> Eintrag).
+local function core_slots(o,field_encounters)
+    local out={}
+    if not CFG.HUNT_CORES or not field_encounters then return out end
+    local ok,list=pcall(field_encounters,r,o)
+    if not ok or type(list)~='table' then return out end
+    for _,e in ipairs(list) do
+        for _,id in ipairs(e.ids) do
+            if CORE_IDS[id] then out[e.slot]=e;break end
+        end
+    end
+    return out
+end
+local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,field_encounters)
+    if not CFG.AUTO_HUNT or not analysis or not analysis.path_to then return nil end
+    local clear=CFG.CLEAR_UNTIL_FLOOR and dungeon_floor~=nil and dungeon_floor<=CFG.CLEAR_UNTIL_FLOOR
+    local early=clear or dungeon_floor~=nil and dungeon_floor<=CFG.HUNT_UNTIL_FLOOR
+    local cores=core_slots(o,field_encounters)
+    if not early and not next(cores) then return nil end
+    local h=state.hunt
+    if not h or h.floor_key~=floor_key then
+        h={floor_key=floor_key,moves=0,target=nil,target_moves=0,off=false};state.hunt=h
+    end
+    if h.off or not o.party_valid then return nil end
+    local hp,mx,low=0,0,1
+    for _,c in ipairs(o.party) do
+        if not c.valid or c.max_hp==0 then return nil end
+        if c.hp==0 or math.floor(c.status/4)%2==1 then return nil end
+        low=math.min(low,c.hp/c.max_hp)
+        hp=hp+c.hp;mx=mx+c.max_hp
+    end
+    if mx==0 then return nil end
+    -- Normale Gegner: nur Fruehphase, strenge Gesundheit, eigenes Etagenbudget.
+    -- 22.11. [Nutzer]: im Raeummodus (bis Etage 20) keine KP-Schwelle - alle Gegner bekaempfen.
+    -- Toedliche Trupps bleiben ausgenommen (siehe risky unten); ein Gefallener stoppt weiter.
+    early=early and h.moves<(clear and CFG.CLEAR_HUNT_MAX_MOVES_FLOOR or CFG.HUNT_MAX_MOVES_FLOOR)
+        and (clear or low>=CFG.HUNT_MEMBER and hp/mx>=CFG.HUNT_PARTY)
+    local core_ok=h.moves<CFG.HUNT_CORE_MAX_MOVES_FLOOR and low>=CFG.HUNT_CORE_MEMBER and hp/mx>=CFG.HUNT_CORE_PARTY
+    if not early and not core_ok then return nil end
+    local best
+    -- 27.11. [Nutzer, DE-Lauf 222834]: beim Jagen auf die Treppe gelaufen -> Etage mit Truhen/Gegnern
+    -- verlassen. Die Wegsuche geht nie *ueber* die Treppe, ein Jagdweg durfte aber auf ihr enden
+    -- (Gegner/Nachbarfeld/Feld dahinter = Treppe). Solche Wege nie nehmen.
+    local sx0,sy0=stairs()
+    local function touches_stairs(path)
+        if not path then return false end
+        local cx,cy=x,y
+        for _,d in ipairs(path) do
+            cx,cy=cx+d.dx,cy+d.dy
+            if cx==sx0 and cy==sy0 then return true end
+        end
+        return false
+    end
+    for i=8,39 do
+        local ex,ey=r(0x06BA+i),r(0x06E2+i)
+        local core=cores[i]~=nil and core_ok
+        local limit=core and CFG.HUNT_CORE_MAX_STEPS or clear and CFG.CLEAR_HUNT_MAX_STEPS
+            or loot_choice and CFG.HUNT_MAX_STEPS_WITH_LOOT or CFG.HUNT_MAX_STEPS
+        local target_limit=core and CFG.HUNT_CORE_MAX_MOVES_TARGET or clear and CFG.CLEAR_HUNT_MAX_MOVES_TARGET
+            or CFG.HUNT_MAX_MOVES_TARGET
+        local risky=false
+        if state.enemy_danger then
+            -- 22.11.: toedliche Trupps nie jagen, auch keine Kloetze-Gruppen mit toedlichen Begleitern.
+            local _,dangerous,deadly=state.enemy_danger(i)
+            risky=deadly or (not core and dangerous) or false
+        end
+        if (core or early) and not risky and r(0x0622+i)==0x00 and in_map_region(ex,ey) and (h.target~=i or h.target_moves<target_limit)
+            and not (h.given_up and h.given_up[i]) then
+            local p=analysis.path_to(ex,ey)
+            if touches_stairs(p) then p=nil end
+            -- 19.11. [DE, run_20261119_123156 Etage 11]: ein Lavaklotz floh auf die Wandkachel 20
+            -- (7,52); die Truhen-Wegsuche betritt 20 nie -> kein Weg, Klotz verpasst. Dann das
+            -- naechste erreichbare Nachbarfeld nehmen und von dort in den Gegner laufen.
+            -- [Annahme] Der Kontakt loest auch so den Kampf aus; sonst begrenzen target_moves.
+            local adjacent=false
+            if not p then
+                for _,d in ipairs(DIRS) do
+                    local nx,ny=ex-d.dx,ey-d.dy
+                    if nx==x and ny==y then p={d};break end
+                    local q=analysis.path_to(nx,ny)
+                    if q and touches_stairs(q) then q=nil end
+                    if q and (not p or #q+1<#p) then
+                        local full={};for k,step in ipairs(q) do full[k]=step end
+                        full[#full+1]=d
+                        p=full
+                    end
+                end
+                if p and touches_stairs(p) then p=nil end
+                adjacent=p~=nil
+            end
+            -- 28.11. Gegner am Weg zum Truhenziel (nur normale Gegner).
+            local extra=nil
+            local lr=loot_choice and loot_choice.route
+            if p and not core and CFG.HUNT_ON_WAY_EXTRA and lr and lr.steps and lr.x and analysis.steps_between then
+                local between=analysis.steps_between(ex,ey,lr.x,lr.y)
+                if not between then
+                    -- Gegner auf nicht begehbarem Feld: ueber das Ende des Weges messen
+                    local cx,cy=x,y
+                    for _,d in ipairs(p) do cx,cy=cx+d.dx,cy+d.dy end
+                    between=analysis.steps_between(cx,cy,lr.x,lr.y)
+                end
+                extra=between and (#p+between-lr.steps) or math.huge
+                if extra>CFG.HUNT_ON_WAY_EXTRA then p=nil end
+            end
+            if p and #p>0 and #p<=limit then
+                local choice={slot=i,x=ex,y=ey,path=p,behind=false,core=core,adjacent=adjacent or nil,
+                    ids=core and table.concat(cores[i].ids,'/') or nil,extra=extra}
+                local f=not adjacent and CFG.HUNT_FROM_BEHIND and facing(i)
+                if f then
+                    local bx,by=ex-f.dx,ey-f.dy
+                    if bx==x and by==y then
+                        choice.behind=true -- schon hinter dem Gegner: direkt hinein
+                    else
+                        local bp=analysis.path_to(bx,by)
+                        -- Der Weg zum Feld dahinter darf nicht vorher durch den Gegner fuehren.
+                        local through=false
+                        if bp then
+                            local cx,cy=x,y
+                            for _,d in ipairs(bp) do
+                                cx,cy=cx+d.dx,cy+d.dy
+                                if cx==ex and cy==ey then through=true;break end
+                            end
+                        end
+                        local into -- vom Feld dahinter in Blickrichtung des Gegners auf ihn
+                        for _,d in ipairs(DIRS) do if d.dx==f.dx and d.dy==f.dy then into=d end end
+                        if bp and not through and into and #bp+1<=#p+CFG.HUNT_BEHIND_EXTRA and not touches_stairs(bp) then
+                            local q={};for k,d in ipairs(bp) do q[k]=d end
+                            q[#q+1]=into
+                            choice.path,choice.behind=q,true
+                        end
+                    end
+                end
+                -- Cores vor normalen Gegnern, sonst der kuerzeste Weg (bisheriges Ziel mit Bonus).
+                local function eff(c) return #c.path-(c.slot==h.target and (CFG.HUNT_STICKY or 0) or 0) end
+                if not best or choice.core and not best.core
+                    or choice.core==best.core and eff(choice)<eff(best) then best=choice end
+            end
+        end
+    end
+    -- Naeheres zuerst: eine naehere Truhe geht vor (im Raeummodus kommt der Gegner danach dran).
+    if best and not best.core and loot_choice and loot_choice.route and loot_choice.route.steps
+        and #best.path>=loot_choice.route.steps then return nil end
+    if not best then return nil end
+    best.clear=clear or nil
+    if h.target~=best.slot then h.target=best.slot;h.target_moves=0 end
+    return best
+end
+local function heal_tile_needed()
+    local hp,mx,low=party_hp()
+    if mx==0 or hp>=mx then return nil end
+    if low<CFG.HEAL_TILE_MEMBER then return 'member_low' end
+    if hp/mx<CFG.HEAL_TILE_PARTY then return 'party_low' end
+    return nil
+end
+-- WICHTIG: Beim Stockwerkswechsel sind Header und Spielerkoordinaten frueher
+-- gueltig als die aus 7E:4000 aufgebaute Attributkarte. Eine A*-Route auf
+-- teilweise geladenem Raster produziert beliebige Werte wie 0F/A3/F5.
+-- Keine einzelnen Tuermuster als Bereitschaftskriterium: manche Etagen
+-- enthalten wenige oder noch unbekannte Tuertypen.
+local function map_probe()
+    local total,known,structure = 0,0,0
+    local hash = 2166136261
+    for y=0,H-1 do
+        for x=0,W-1 do
+            local v=tile(x,y)
+            total=total+1
+            -- Es gibt auch 02 (Truhe unbesetzt) und 28 (Gras + 20).
+            local ok=(v==0x00 or v==0x01 or v==0x02 or v==0x03
+                or v==0x08 or v==0x10 or v==0x11 or v==0x18
+                or v==0x20 or v==0x21 or v==0x28 or v==0x30)
+            if ok then known=known+1 end
+            if v==0x10 or v==0x11 or v==0x20 or v==0x21
+                or v==0x30 then structure=structure+1 end
+            -- Numerischer Fingerabdruck, nicht kryptographisch.
+            hash=(hash*33+v) % 2147483647
+        end
+    end
+    local px,py=pos();local gx,gy=stairs();local sx,sy=spawn()
+    local actor_tile=valid(px,py) and tile(px,py) or nil
+    local target_tile=valid(gx,gy) and tile(gx,gy) or nil
+    local actor_ok=(actor_tile==0x01 or actor_tile==0x11
+        or actor_tile==0x21 or actor_tile==0x03
+        or CFG.EDGE_WALLS and (actor_tile==0x31 or actor_tile==0x09 or actor_tile==0x19
+            or actor_tile==0x29 or actor_tile==0x39))
+    local target_ok=(target_tile==0x10 or target_tile==0x11
+        or target_tile==0x00 or target_tile==0x01 or target_tile==0x20)
+    local ready=valid(px,py) and valid(gx,gy) and valid(sx,sy)
+        and (gx~=0 or gy~=0) and (sx~=0 or sy~=0)
+        and not battle() and not field_input_blocked() and actor_ok and target_ok
+        and known/total >= CFG.MAP_MIN_KNOWN_RATIO
+        and structure >= CFG.MAP_MIN_STRUCTURE
+    return ready,hash,known,total,structure,actor_tile,target_tile
+end
+
+local function await_map_ready(reason,limit)
+    local lastsig,last_hash=nil,nil
+    local streak=0
+    for i=1,limit do
+        frame({})
+        -- 26.11.: ein Kampf beendet das Kartenwarten sofort (Aufrufer fuehrt ihn, siehe map_ready_or_fight).
+        if battle() then return false end
+        if i%CFG.MAP_CHECK_EVERY==0 then
+            local ok,hash,known,total,structure,actor_tile,target_tile=map_probe()
+            local sig=signature()
+            if ok and sig==lastsig and hash==last_hash then
+                streak=streak+1
+            elseif ok then
+                streak=1
+            else
+                streak=0
+            end
+            lastsig,last_hash=sig,hash
+            if streak>=CFG.MAP_STABLE_CHECKS then
+                log(string.format('Karte geladen/stabil (%s): %d/%d bekannte Bytes, %d Strukturwerte; %d Checks',
+                    reason,known,total,structure,streak))
+                return true
+            end
+            if i%80==0 then
+                log(string.format('Warte Karte (%s) %d/%d Frames | ok=%s bekannte=%d/%d Struktur=%d Spieler=%02X Treppe=%02X',
+                    reason,i,limit,tostring(ok),known,total,structure,actor_tile or 0,target_tile or 0))
+            end
+        end
+    end
+    log('STOP: Kartendaten nach '..limit..' Frames nicht plausibel/stabil ('..reason..')')
+    return false
+end
+
+
+-- 26.11. [DE, Laeufe 093619 Etage 38 und 182202 Etage 33]: Ein Schwung beim Ausweichen traf einen
+-- danebenstehenden Gegner; der Kampf begann waehrend des Kartenwartens, und der Bot stoppte mit
+-- "Karte nach Unterbrechung nicht bereit". Jetzt: Kampf fuehren und erneut warten (hoechstens 3x).
+local function map_ready_or_fight(reason,limit)
+    local ok=await_map_ready(reason,limit)
+    for _=1,3 do
+        if ok or not battle() then break end
+        record_event('battle_during_map_wait','reason='..reason)
+        remember_encounter();resolve_battle()
+        ensure_not_dead('Kampf beim Kartenwarten ('..reason..')')
+        ok=await_map_ready(reason..' nach Kampf',limit)
+    end
+    return ok
+end
+local function await_field_control(reason)
+    state.last='Warte Feld: '..reason
+    record_event('field_wait',reason)
+    for _=1,CFG.FIELD_RESUME_WAIT_FRAMES do
+        frame({})
+        if battle() then return 'battle' end
+        if not field_input_blocked() then
+            if await_map_ready(reason,CFG.INIT_WAIT_FRAMES) then
+                clear_soft_blocks()
+                return 'ready'
+            end
+            return 'not_ready'
+        end
+    end
+    return 'timeout'
+end
+
+local function await_floor(old_sig,oldx,oldy,limit)
+    state.last='Treppe / Etagenwechsel'
+    log('Treppe erreicht/ausgeloest: warte auf neue Etage ...')
+    for i=1,(limit or CFG.TRANSITION_WAIT_FRAMES) do
+        frame({})
+        if battle() then return 'battle' end
+        local x,y=pos()
+        if signature()~=old_sig and valid(x,y) then
+            -- Header signalisiert neue Etage; erst die komplette Karte laden lassen.
+            if await_map_ready('Etagenwechsel',CFG.INIT_WAIT_FRAMES) then
+                return 'floor'
+            end
+            return 'not_ready'
+        end
+        if field_input_blocked() then return 'paused' end
+        if valid(x,y) and (x~=oldx or y~=oldy) then
+            record_event('stairs_wait_interrupted','position='..x..':'..y)
+            return 'replan'
+        end
+    end
+    return 'unknown'
+end
+
+-- Read-only diagnostics reuse this bot's directed collision rules.
+-- Candidate battle phases do NOT alter combat timing or controller decisions.
+local monitor_loader,monitor_load_error=loadfile(SCRIPT_DIR..'lufia_live_monitor.lua')
+if not monitor_loader and package.config:sub(1,1)=='\\' then
+    monitor_loader,monitor_load_error=loadfile(legacy_path(SCRIPT_DIR..'lufia_live_monitor.lua'))
+end
+local monitor_module=assert(monitor_loader,monitor_load_error)()
+state.decode=function() return monitor_module.core.decode(r) end
+-- 19.11. Feldphase auch auf Kantenwand-/Graskacheln mit Belegungsbit (31/09/19/29/39).
+if CFG.EDGE_WALLS and monitor_module.core then monitor_module.core.edge_actor_tiles=true end
+local retry_loader,retry_error=loadfile(SCRIPT_DIR..'lufia_stair_retry.lua')
+if not retry_loader and package.config:sub(1,1)=='\\' then
+    retry_loader,retry_error=loadfile(legacy_path(SCRIPT_DIR..'lufia_stair_retry.lua'))
+end
+local stair_retry=assert(retry_loader,retry_error)()
+local heal_loader,heal_error=loadfile(SCRIPT_DIR..'lufia_healing.lua')
+if not heal_loader and package.config:sub(1,1)=='\\' then
+    heal_loader,heal_error=loadfile(legacy_path(SCRIPT_DIR..'lufia_healing.lua'))
+end
+local healing_module=assert(heal_loader,heal_error)()
+local function load_strategy(name)
+    local f,err=loadfile(SCRIPT_DIR..name)
+    if not f and package.config:sub(1,1)=='\\' then f,err=loadfile(legacy_path(SCRIPT_DIR..name)) end
+    return assert(f,err)()
+end
+local loot_module=load_strategy('lufia_loot.lua')
+local loot_values=load_strategy('lufia_loot_values.lua')
+-- Raeummodus: Truhen-Fruehphase bis CLEAR_UNTIL_FLOOR, ohne Umweg-/Gegner-/Wertgrenzen.
+-- Gegner am Weg werden ohnehin bekaempft; die Gesundheitsgrenzen der Truhenwahl bleiben.
+if CFG.CLEAR_UNTIL_FLOOR and loot_values.early then
+    local e=loot_values.early
+    e.until_floor=math.max(e.until_floor or 0,CFG.CLEAR_UNTIL_FLOOR)
+    e.max_detour=9999;e.max_enemy_tiles=9999;e.max_near_tiles=9999;e.max_near_enemies=9999
+    e.min_value=0;e.min_score=-math.huge
+end
+local equipment_module=load_strategy('lufia_equipment.lua')
+local spell_module=load_strategy('lufia_field_spells.lua')
+local item_data_module=load_strategy('lufia_item_data.lua')
+state.navigation=load_strategy('lufia_navigation_guard.lua').new()
+if CFG.BATTLE_LEARN then
+    local ok,learn_module=pcall(load_strategy,'lufia_battle_learn.lua')
+    if ok then
+        state.learn=learn_module.new({read8=r,root=CFG.RUN_ROOT,
+            read_range=function(a,n)
+                local t=memory.read_bytes_as_array(a,n,'WRAM')
+                local parts={}
+                for i=1,#t,4096 do parts[#parts+1]=string.char(table.unpack(t,i,math.min(i+4095,#t))) end
+                return table.concat(parts)
+            end,
+            joypad=function() return joypad.get(1) end,
+            framecount=function() return emu.framecount() end,
+            observe=function() return monitor_module.core.decode(r) end,
+            emit=function(kind,details) record_event(kind,details) end})
+    else log('Lernrekorder nicht geladen: '..tostring(learn_module)) end
+end
+if CFG.BATTLE_LOG then
+    local ok,blog_module=pcall(load_strategy,'lufia_battle_log.lua')
+    if ok then
+        local blog=blog_module.new({read8=r,now=function() return state.framecount end,
+            emit=function(kind,details) record_event(kind,details) end,
+            path=CFG.RUN_ROOT..'gegner_gefahr.txt',open=io.open},{min_battles=CFG.DANGER_MIN_BATTLES})
+        pcall(blog.load)
+        state.blog=blog;state.blog_module=blog_module
+        state.on_battle_start=function()
+            local names={}
+            local okd,o=pcall(monitor_module.core.decode,r)
+            if okd and o and o.enemies then
+                for _,e in ipairs(o.enemies) do if e.name_valid then names[e.slot]=e.name end end
+            end
+            blog.begin({floor=state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1 or state.floor,
+                origin=state.last_battle_origin or '',names=names})
+        end
+        state.on_battle_end=function(reason) blog.finish(reason) end
+        -- Feldgegner-Slot -> erwarteter Gruppenschaden (Anteil Max-KP) und "gefaehrlich".
+        -- Arten ueber 7E:F756 [DE gemessen: 477/478 Nahkontakte passend].
+        state.enemy_danger=function(slot)
+            if not CFG.DANGER_AVOID then return nil,false end
+            local actor=r(0x05FA+slot)
+            if actor<0x50 or actor>=0x70 then return nil,false end
+            local index=actor-0x50
+            local ids={}
+            for j=0,5 do
+                local id=r(0x1F756+10*index+j)
+                if id~=255 and id<=223 then ids[#ids+1]=id end
+            end
+            local loss=blog_module.group_danger(blog.memory,ids,CFG.DANGER_MIN_BATTLES)
+            if not loss then return nil,false end
+            local hp,mx=0,0
+            for i=0,math.min(r(0x0A7A),4)-1 do
+                local id=r(0x0A7B+i);local p=r(0x0A80+2*i)+256*r(0x0A81+2*i)
+                if id<=6 and p==0x0BAD+id*0xBE then hp=hp+r(p+0x11)+256*r(p+0x12);mx=mx+r(p+0x25)+256*r(p+0x26) end
+            end
+            local frac=mx>0 and hp/mx or 1
+            local deadly=loss>=CFG.DANGER_DEADLY_LOSS
+            for _,id in ipairs(ids) do
+                local d=blog_module.danger(blog.memory,id,CFG.DANGER_MIN_BATTLES)
+                if d and d.battles>0 and d.wipes/d.battles>=CFG.DANGER_DEADLY_WIPES then deadly=true end
+            end
+            return loss,loss>=CFG.DANGER_AVOID_LOSS or loss>=CFG.DANGER_HP_SHARE*frac,deadly
+        end
+        -- 26.11.: dieselbe Toedlich-Regel fuer die Arten im laufenden Kampf (Flucht-Entscheidung).
+        state.battle_deadly=function(ids)
+            if #ids==0 then return false end
+            local loss=blog_module.group_danger(blog.memory,ids,CFG.DANGER_MIN_BATTLES)
+            local deadly=loss~=nil and loss>=CFG.DANGER_DEADLY_LOSS
+            for _,id in ipairs(ids) do
+                local d=blog_module.danger(blog.memory,id,CFG.DANGER_MIN_BATTLES)
+                if d and d.battles>0 and d.wipes/d.battles>=CFG.DANGER_DEADLY_WIPES then deadly=true end
+            end
+            return deadly,loss
+        end
+        -- 28.11. Feldgegner-Tempo (nur lesen): Art(en) je Feldplatz ueber 7E:F756 wie enemy_danger.
+        local tempo={path=CFG.RUN_ROOT..'gegner_tempo.txt',mem={},prev={},dirty=false}
+        do
+            local f=io.open(tempo.path,'r')
+            if f then
+                for line in f:lines() do
+                    local id,mv,tl,nm=line:match('^(%d+);(%d+);(%d+);?(.*)$')
+                    if id then tempo.mem[tonumber(id)]={moves=tonumber(mv),tiles=tonumber(tl),name=nm} end
+                end
+                f:close()
+            end
+        end
+        local function slot_ids(slot)
+            local actor=r(0x05FA+slot)
+            if actor<0x50 or actor>=0x70 then return nil end
+            local ids={}
+            for j=0,5 do
+                local id=r(0x1F756+10*(actor-0x50)+j)
+                if id~=255 and id<=223 then ids[#ids+1]=id end
+            end
+            return ids
+        end
+        state.tempo_track=function()
+            local fr=state.framecount
+            for i=8,39 do
+                if r(0x0622+i)==0x00 then
+                    local ex,ey=r(0x06BA+i),r(0x06E2+i)
+                    local p=tempo.prev[i]
+                    if p and p.floor==state.floor and fr-p.frame<=40 then
+                        local t=math.abs(ex-p.x)+math.abs(ey-p.y)
+                        if t>0 and t<=4 then
+                            local ids=slot_ids(i)
+                            local same=ids and #ids>0
+                            for _,id in ipairs(ids or {}) do if id~=ids[1] then same=false end end
+                            if same then
+                                local m=tempo.mem[ids[1]] or {moves=0,tiles=0,name=''}
+                                m.moves=m.moves+1;m.tiles=m.tiles+t
+                                tempo.mem[ids[1]]=m;tempo.dirty=true
+                            end
+                        end
+                    end
+                    tempo.prev[i]={x=ex,y=ey,frame=fr,floor=state.floor}
+                else tempo.prev[i]=nil end
+            end
+        end
+        state.tempo_save=function()
+            if not tempo.dirty then return end
+            local ids={}
+            for id in pairs(tempo.mem) do ids[#ids+1]=id end
+            table.sort(ids)
+            local f=io.open(tempo.path,'w')
+            if not f then return end
+            f:write('# art;bewegungen;felder;name  (Feldgegner-Tempo: Felder je eigenem Schritt, nur Schritte mit Bewegung)\n')
+            for _,id in ipairs(ids) do
+                local m=tempo.mem[id]
+                f:write(string.format('%d;%d;%d;%s\n',id,m.moves,m.tiles,(m.name or ''):gsub('[;\r\n]',' ')))
+            end
+            f:close();tempo.dirty=false
+        end
+        -- Schnellster Gegner im Trupp: Felder je Bewegung (nur mit genug Messungen) oder nil.
+        state.enemy_fast=function(ids)
+            local best
+            for _,id in ipairs(ids or {}) do
+                local m=tempo.mem[id]
+                if m and m.moves>=CFG.FAST_ENEMY_MIN then
+                    local v=m.tiles/m.moves
+                    if not best or v>best then best=v end
+                end
+            end
+            return best
+        end
+        log('Kampf-Recorder aktiv; Gefahrengedaechtnis: '..CFG.RUN_ROOT..'gegner_gefahr.txt')
+    else log('Kampf-Recorder nicht geladen: '..tostring(blog_module)) end
+end
+state.loot={enabled=CFG.AUTO_LOOT,points=0,ranks={}}
+local function loot_edge(x,y,nx,ny,dir)
+    if not in_map_region(x,y) or not in_map_region(nx,ny) then return false end
+    if not edge_allowed(x,y,nx,ny,dir) or edge_is_blocked(x,y,dir)
+        or state.danger_edges[edgekey(x,y,dir)] then return false end
+    local dest=basetile(tile(nx,ny));local gx,gy=stairs()
+    -- Loot detours never introduce the unknown-20 fallback used by the stair route.
+    return (nx==gx and ny==gy) or is_door_lane(nx,ny)
+        or (CFG.EDGE_WALLS and (walk_tile(tile(nx,ny)) or is_door_portal(nx,ny)))
+        or (is_door_portal(nx,ny) and (dest==0 or dest==0x10 or dest==0x20))
+        or dest==0 or dest==0x08 or dest==0x18
+        or (top_edge_10(nx,ny) and top_edge_step(x,y,nx,ny,dir))
+end
+local function recovery_step_allowed(x,y,dir,goal)
+    if battle() or field_input_blocked() then return false end
+    local nx,ny=x+dir.dx,y+dir.dy
+    if not in_map_region(nx,ny) or not edge_allowed(x,y,nx,ny,dir)
+        or edge_is_blocked(x,y,dir) or state.danger_edges[edgekey(x,y,dir)] then return false end
+    local enemies=enemy_map()
+    for _,enemy in ipairs(enemies) do
+        if enemy.x==nx and enemy.y==ny then return false end
+    end
+    if goal.kind=='chest' then
+        local tx,ty=stairs()
+        return (nx~=tx or ny~=ty) and loot_edge(x,y,nx,ny,dir)
+    end
+    local dest=basetile(tile(nx,ny))
+    return (nx==goal.x and ny==goal.y) or is_door_lane(nx,ny)
+        or (CFG.EDGE_WALLS and (walk_tile(tile(nx,ny)) or is_door_portal(nx,ny)))
+        or (is_door_portal(nx,ny) and (dest==0 or dest==0x10 or dest==0x20))
+        or dest==0 or dest==0x08 or dest==0x18
+        or (top_edge_10(nx,ny) and top_edge_step(x,y,nx,ny,dir))
+        or (goal.unknown20 and dest==0x20)
+end
+state.stair_retries=0
+state.spawned_on_stairs=false
+
+local function retrigger_stair(old_sig,x,y)
+    if state.stair_retries>=CFG.STAIR_MAX_RETRIES then
+        record_event('stop_stair_retry_limit','attempts='..state.stair_retries)
+        error('Treppenwechsel trotz begrenztem Weg-/Zurueck-Test nicht bestaetigt.')
+    end
+    state.stair_retries=state.stair_retries+1
+    state.spawned_on_stairs=false
+    log('TREPPEN-RETRY '..state.stair_retries..': sicheres Nachbarfeld und zurueck; links bevorzugt.')
+    record_event('stair_retry_start','attempt='..state.stair_retries)
+    local result=stair_retry.attempt({
+        pos=pos,stairs=stairs,signature=signature,
+        ready=function() return not battle() and not field_input_blocked() and map_probe() end,
+        record=record_event,
+        can_leave=function(px,py,nx,ny,dir)
+            if not in_map_region(nx,ny) or is_door_connector(nx,ny) then return false end
+            local v=basetile(tile(nx,ny))
+            if CFG.EDGE_WALLS then
+                if not walk_tile(tile(nx,ny)) or grass_tile(tile(nx,ny)) then return false end
+            elseif v~=0 and not (v==0x10 and top_edge_step(px,py,nx,ny,dir)) then return false end
+            local back={name=dir.back,dx=-dir.dx,dy=-dir.dy}
+            if not edge_allowed(px,py,nx,ny,dir) or not edge_allowed(nx,ny,px,py,back)
+                or edge_is_blocked(px,py,dir) or edge_is_blocked(nx,ny,back)
+                or state.danger_edges[edgekey(px,py,dir)] then return false end
+            local enemies=enemy_map()
+            for _,e in ipairs(enemies) do if md(nx,ny,e.x,e.y)<=1 then return false end end
+            return true
+        end,
+        move=function(dir,gx,gy)
+            if state.actions>=CFG.MAX_ACTIONS then error('Aktionslimit beim Treppen-Retry erreicht.') end
+            state.actions=state.actions+1
+            return do_move(dir,gx,gy)
+        end,
+    })
+    if result=='returned' or result=='changed' then
+        local outcome=await_floor(old_sig,x,y)
+        if outcome=='unknown' and state.stair_retries<CFG.STAIR_MAX_RETRIES then
+            return retrigger_stair(old_sig,x,y)
+        end
+        return outcome
+    elseif result=='no_safe_neighbor' then
+        record_event('stop_stair_no_safe_neighbor','')
+        error('Kein sicheres Nachbarfeld fuer Treppen-Retry; keine blinden Eingaben.')
+    end
+    return result
+end
+monitor=monitor_module.new({
+    output_dir=CFG.RUN_ROOT,
+    title='Lufia II - Ahnenhoehlen-Bot v1.7.9 / Live-Monitor',
+    route_options={enemy_cost=12,near_cost=1},
+    toggle_pause=function()
+        state.manual_pause=not state.manual_pause
+        return state.manual_pause
+    end,
+    context=function() return state end,
+    enemies=function() local e=enemy_map();return e end,
+    edge=function(x,y,nx,ny,dir)
+        if not in_map_region(x,y) or not in_map_region(nx,ny) then return false end
+        if not edge_allowed(x,y,nx,ny,dir) or edge_is_blocked(x,y,dir)
+            or state.danger_edges[edgekey(x,y,dir)] then return false end
+        local dest=basetile(tile(nx,ny));local gx,gy=stairs()
+        return (nx==gx and ny==gy) or is_door_lane(nx,ny)
+            or (CFG.EDGE_WALLS and (walk_tile(tile(nx,ny)) or is_door_portal(nx,ny)))
+            or (is_door_portal(nx,ny) and (dest==0 or dest==0x10 or dest==0x20))
+            or dest==0 or dest==0x08 or dest==0x18
+            or (top_edge_10(nx,ny) and top_edge_step(x,y,nx,ny,dir))
+            or (state.last_plan_unknown==true and dest==0x20)
+    end,
+})
+local function make_recovery(item_id,mp_trigger)
+    local controller=healing_module.new({
+    read8=r,
+    observe=function() return monitor_module.core.decode(r) end,
+    epoch=function() return state.input_epoch end,
+    frame=frame,
+    emit=function(kind,details)
+        state.last='VERSORGUNG: '..kind
+        record_event(kind,details)
+        if kind~='heal_input' and kind~='revive_input' and kind~='mp_input' and kind~='stat_input' and kind~='cure_input' and kind~='curse_input' then log('VERSORGUNG '..kind..': '..details) end
+        pcall(monitor.event,kind,details,monitor_module.core.decode(r))
+        if kind=='heal_fault' or kind=='revive_fault' or kind=='mp_fault' or kind=='stat_fault' or kind=='cure_fault' or kind=='curse_fault' then pcall(monitor.mark,'Versorgung Fehler') end
+    end,
+},{party_threshold=CFG.HEAL_PARTY_THRESHOLD,critical_threshold=CFG.HEAL_CRITICAL_THRESHOLD,
+    target_fraction=CFG.HEAL_TARGET_FRACTION,item_id=item_id,
+    -- 24.11. [Nutzer]: ohne Heilzauber KP-Traenke schon unter 90 % (ab 3 Traenken im Beutel).
+    no_spell_threshold=CFG.POTION_NO_SPELL_THRESHOLD,
+    -- 24.11. [Nutzer]: Heilsirup heilt eine lebende Figur unter 25 %, wenn sonst nichts heilen kann.
+    heal_critical_below=item_id==9 and CFG.MIRACLE_HEAL_BELOW or nil,
+    -- 25.11. [Nutzer]: Kraftwasser erst, wenn einer Figur mindestens 30 KP fehlen (oder sie kritisch ist).
+    min_missing=item_id==2 and CFG.KRAFTWASSER_MIN_MISSING or nil,
+    max_uses=(item_id==8 or item_id==9 or item_id==0x0A) and 4 or (item_id>=5 and item_id<=7) and 1 or (item_id>=0x11 and item_id<=0x16) and 20 or 40,
+    defer_to=item_id==9 and {8} or nil,mp_trigger=mp_trigger})
+    controller.enabled=CFG.AUTO_HEAL
+    return controller
+end
+local recovery_controllers={make_recovery(8),make_recovery(9),make_recovery(2),make_recovery(3),make_recovery(4)}
+if CFG.AUTO_STAT_ITEMS then
+    for _,item_id in ipairs({0x13,0x14,0x16,0x11,0x15,0x12}) do
+        recovery_controllers[#recovery_controllers+1]=make_recovery(item_id)
+    end
+end
+-- 15.11.: im Lauf gemessene Feldheilmengen je Figur/Zauber (Plan und MP-Regel teilen sie).
+state.heal_amounts={}
+if CFG.AUTO_FIELD_SPELLS then
+    local spells=spell_module.new({read8=r,menu=healing_module.menu,frame=frame,
+        observe=function() return monitor_module.core.decode(r) end,
+        epoch=function() return state.input_epoch end,
+        emit=function(kind,details)
+            state.last='ZAUBER: '..kind
+            record_event(kind,details)
+            if kind~='spell_input' then log('ZAUBER '..kind..': '..details) end
+            pcall(monitor.event,kind,details,monitor_module.core.decode(r))
+            if kind=='spell_fault' then pcall(monitor.mark,'Zauber Fehler') end
+        end,
+    },{party_threshold=CFG.HEAL_PARTY_THRESHOLD,critical_threshold=CFG.HEAL_CRITICAL_THRESHOLD,
+        target_fraction=CFG.SPELL_TARGET_FRACTION,amounts=state.heal_amounts})
+    spells.enabled=CFG.AUTO_HEAL
+    state.full_heal_tables={spells.settings}
+    table.insert(recovery_controllers,1,spells)
+    state.spell_controller=spells
+    if CFG.AUTO_MP_ITEMS then
+        -- Same thresholds as the spell controller: an MP item is used only when its plan
+        -- reports that no caster can afford the needed healing/revival spell.
+        local spell_options={party_threshold=CFG.HEAL_PARTY_THRESHOLD,
+            critical_threshold=CFG.HEAL_CRITICAL_THRESHOLD,target_fraction=CFG.SPELL_TARGET_FRACTION,
+            amounts=state.heal_amounts}
+        state.full_heal_tables[#state.full_heal_tables+1]=spell_options
+        local function mp_trigger(o) return spell_module.mp_need(o,spell_options) end
+        -- After spells and revival items, before HP potions.
+        for k,item_id in ipairs({5,6,7}) do
+            table.insert(recovery_controllers,3+k,make_recovery(item_id,mp_trigger))
+        end
+    end
+end
+-- 17.11. Gegengift (Nutzerwunsch): nur im Menue, vor allen Heilungen (Gift sperrt sonst die
+-- Gruppenheilung). Aktiv nur, wenn Item 0x0A in der ROM-Namenstabelle wirklich 'Gegengift' heisst.
+if CFG.AUTO_CURE_POISON then
+    local okn,names=pcall(item_data_module.parse_names,function(off) return memory.read_u8(off,'CARTROM') end)
+    if okn and names and names[0x0A]=='Gegengift' then
+        -- 18.11.: nach dem Zauber-Controller (Serum zuerst, 2 MP); Gegengift, wenn kein Serum moeglich.
+        local pos=1
+        for k,c in ipairs(recovery_controllers) do if c==state.spell_controller then pos=k+1 end end
+        table.insert(recovery_controllers,pos,make_recovery(0x0A))
+        log('Gegengift-Versorgung aktiv (ROM-Name bestaetigt).')
+    else
+        log('Gegengift-Versorgung aus: ROM-Name fuer 0x0A nicht bestaetigt ('..tostring(okn and names and names[0x0A])..').')
+        record_event('cure_disabled','name='..tostring(okn and names and names[0x0A]))
+    end
+end
+-- 26.11. [Nutzer]: Fluchheiler (0x2C) nach den Heilungen; nur wenn die DE-ROM 0x2C 'Fluchheiler' nennt.
+if CFG.AUTO_CURSE_LIFT then
+    local okn,names=pcall(item_data_module.parse_names,function(off) return memory.read_u8(off,'CARTROM') end)
+    if okn and names and names[0x2C]=='Fluchheiler' then
+        state.curse_controller=make_recovery(0x2C)
+        recovery_controllers[#recovery_controllers+1]=state.curse_controller
+        log('Fluchheiler aktiv (ROM-Name bestaetigt).')
+    else
+        log('Fluchheiler aus: ROM-Name fuer 0x2C nicht bestaetigt ('..tostring(okn and names and names[0x2C])..').')
+        record_event('curse_lift_disabled','name='..tostring(okn and names and names[0x2C]))
+    end
+end
+state.healing=recovery_controllers[1]
+if CFG.AUTO_CAPSULE_FEED then
+    local okc,cf=pcall(load_strategy,'lufia_capsule_feed.lua')
+    if okc then
+        state.capsule_feed=cf.new({read8=r,frame=frame,
+            observe=function() return monitor_module.core.decode(r) end,
+            epoch=function() return state.input_epoch end,
+            menu=healing_module.menu,list_position=healing_module.list_position,
+            names=function() return state.item_names_de end,
+            battles=function() return state.battles or 0 end,
+            -- 27.11. [Nutzer]: ueberzaehliges Futter nach ROM-Wert/Appetit; erst wenn Optimal gelaufen ist.
+            food=function(id) return state.capsule_food and state.capsule_food(id) or nil end,
+            bars=function(form,tier,wish) return state.capsule_bars and state.capsule_bars(form,tier,wish) or 0 end,
+            -- 27.11. [Nutzer]: Items aus blauen Truhen nie verfuettern. Blau = im Lauf aus blauer Truhe
+            -- erhalten, oder schon beim Start im Beutel (nach einer Niederlage bleiben nur blaue Items).
+            protected=function(id) return state.blue_items and state.blue_items[id] or false end,
+            equipment_settled=function()
+                local e=state.equipment
+                if not e or not e.enabled or e.disabled then return true end
+                return not e.pending and e.last_floor~=nil
+            end,
+            emit=function(kind,details)
+                record_event(kind,details)
+                if kind~='capsule_input' then log('KAPSEL '..kind..': '..details) end
+            end})
+    else log('Kapsel-Fuettern nicht geladen: '..tostring(cf)) end
+    if state.capsule_feed and type(CFG.CAPSULE_RANDOM_PICK)=='table' then
+        local sum=0
+        for id=0,6 do sum=sum+(CFG.CAPSULE_RANDOM_PICK[id] or 0) end
+        if sum>0 then
+            local roll=math.random()*sum
+            local pick=6
+            for id=0,6 do
+                roll=roll-(CFG.CAPSULE_RANDOM_PICK[id] or 0)
+                if roll<0 then pick=id;break end
+            end
+            state.capsule_feed.switch_target=pick
+            record_event('capsule_pick','target='..pick)
+            log('Kapselmonster fuer diesen Lauf ausgelost: id '..pick)
+        end
+    end
+    -- Beutel beim Start = blaue Items aus dem vorigen Lauf (oder Startvorraete): nie verfuettern.
+    local okd,o0=pcall(monitor_module.core.decode,r)
+    state.blue_items={}
+    local n=0
+    for id,q in pairs(okd and o0 and o0.inventory or {}) do if q>0 then state.blue_items[id]=true;n=n+1 end end
+    record_event('capsule_protected_start','n='..n)
+end
+-- 13.11.: Itemrecords einmal aus CARTROM lesen (nur lesen), gemeinsam fuer Truhenbewertung
+-- und Ringe/Steine. Die Bewertung braucht nur den ROM-Fingerabdruck (geht schon am
+-- Hoehlenstart); Ausruesten verlangt weiterhin die Live-Pruefung der getragenen Items.
+local item_rom={parsed=nil,error=nil,fingerprint=false}
+local function item_records()
+    if item_rom.parsed==nil and not item_rom.error then
+        local ok,res=pcall(item_data_module.parse,function(off) return memory.read_u8(off,'CARTROM') end)
+        if ok then
+            item_rom.parsed=res;item_rom.fingerprint=item_data_module.fingerprint(res)
+            local okn,names=pcall(item_data_module.parse_names,function(off) return memory.read_u8(off,'CARTROM') end)
+            state.item_names_de=okn and names or nil
+            log('Itemdaten aus ROM gelesen; Fingerabdruck '..(item_rom.fingerprint and 'ok' or 'abweichend'))
+            -- 26.11.: Fluchliste fuer den Fluchheiler direkt aus dem ROM-Fluchbit.
+            if state.curse_controller and state.curse_controller.settings then
+                local set,n={},0
+                for id,it in pairs(res) do if it.cursed and it.slot and id<0x1D3 then set[id]=true;n=n+1 end end
+                if n>0 then state.curse_controller.settings.cursed=set end
+                record_event('curse_list','n='..n)
+            end
+            record_event('item_data','fingerprint='..tostring(item_rom.fingerprint))
+        else
+            item_rom.error=tostring(res)
+            log('Itemdaten nicht lesbar: '..item_rom.error);record_event('item_data','error')
+        end
+    end
+    return item_rom.parsed
+end
+-- 27.11. Kapsel-Futter: Wert/Stufe je Item und Balken je Klasse (Tabellen aus der DE-ROM, einmal gelesen).
+local capsule_food_tables=nil
+local function food_tables()
+    if capsule_food_tables==nil then
+        local ok,t=pcall(item_data_module.parse_capsule_food,function(off) return memory.read_u8(off,'CARTROM') end)
+        capsule_food_tables=ok and t or false
+        record_event('capsule_food_tables',capsule_food_tables and 'valid' or ('invalid:'..tostring(t)))
+        log('Kapsel-Futtertabellen aus ROM: '..(capsule_food_tables and 'bestaetigt' or 'nicht bestaetigt - nur Wunsch-Fuettern'))
+    end
+    return capsule_food_tables or nil
+end
+state.capsule_food=function(id)
+    local items,t=item_records(),food_tables()
+    if not items or not t or not items[id] then return nil end
+    return {tier=item_data_module.food_tier(t,items[id]),value=items[id].value}
+end
+state.capsule_bars=function(form,tier,wish) return item_data_module.food_bars(food_tables(),form,tier,wish) end
+-- Truhen nach Etage 20: Ausruestung, die dem Kapselmonster noch Balken braechte, ist erwuenscht.
+loot_values.capsule_food=function(o,id)
+    local cap=o.capsule
+    if not CFG.AUTO_CAPSULE_FEED or not cap or not cap.valid or not cap.form or cap.form>=4 then return false end
+    local f=state.capsule_food(id)
+    return f~=nil and f.tier~=nil and f.tier>=(cap.craving or 0) and state.capsule_bars(cap.form,f.tier,false)>0
+end
+local valuation=loot_values.equipment_valuation
+local valuation_ip=valuation and {values=valuation.ip_class_values,weight=valuation.ip_weight}
+if valuation and valuation.enabled then
+    loot_values.equipment_value=function(o,id)
+        local items=item_records()
+        if not items or not item_rom.fingerprint then return nil end
+        return (item_data_module.equipment_value(items,o,id,valuation))
+    end
+end
+-- Ringe/Steine: Itemrecords einmal aus CARTROM lesen (nur lesen). Vorschlaege erst, wenn
+-- alle getragenen Items zur Slotart und Charaktermaske passen (deutsche Laufevidenz:
+-- 60 Optimal-Kombinationen aus 38 Aufnahmen stimmen mit den Records ueberein).
+local accessory_plan=nil
+if CFG.AUTO_EQUIP and CFG.AUTO_ACCESSORIES then
+    local parsed,items,item_state=nil,nil,'unchecked'
+    accessory_plan=function(o,index)
+        if item_state=='unchecked' and not parsed then
+            parsed=item_records()
+            if not parsed then item_state='rom_unavailable: '..tostring(item_rom.error) end
+        end
+        if item_state=='unchecked' then
+            local valid,why=item_data_module.validate(parsed,o)
+            if valid then
+                items,item_state=parsed,'valid'
+                log('Itemdaten bestaetigt: '..tostring(why)..' getragene Items passen.')
+                record_event('accessory_data','valid;checked='..tostring(why))
+            elseif why=='too_little_equipment_evidence' and item_rom.fingerprint then
+                -- 14.11.: Zu Laufbeginn traegt niemand etwas; der ROM-Fingerabdruck
+                -- (Dekarschwert, Goldauge, Hexenring, Kraftwasser) belegt die Records auch
+                -- ohne getragene Teile. Fehlpassungen getragener Teile stoppen weiterhin.
+                items,item_state=parsed,'valid'
+                log('Itemdaten per ROM-Fingerabdruck bestaetigt.')
+                record_event('accessory_data','valid;checked=fingerprint')
+            elseif why=='too_little_equipment_evidence' then
+                return nil,why
+            else
+                item_state='invalid: '..tostring(why)
+            end
+        end
+        if item_state~='valid' then
+            if not state.accessory_data_reported then
+                state.accessory_data_reported=true
+                log('Ringe/Steine deaktiviert: '..item_state);record_event('accessory_data',item_state)
+            end
+            return nil,item_state
+        end
+        return item_data_module.plan_member(items,o,index,
+            valuation and {weights=valuation.stat_weights,ip=valuation_ip} or nil)
+    end
+end
+if CFG.AUTO_BATTLE_CONTROL and CFG.COMBAT_MODE=='attack' then
+    local ok,bc=pcall(load_strategy,'lufia_battle_control.lua')
+    if ok then
+        local class_values=loot_values.equipment_valuation and loot_values.equipment_valuation.ip_class_values or {}
+        local ip_cache={}
+        state.battle_control=bc.new({read8=r,battle=battle,
+            frame=function(pad) frame(pad) end,
+            emit=function(kind,details)
+                record_event(kind,details)
+                if kind~='battle_input' then log('KAMPF '..kind..': '..details) end
+                if kind=='battle_action' or kind=='battle_plan' then state.last='KAMPF: '..details end
+            end,
+            -- IP eines Ausruestungsteils aus den ROM-Itemrecords [ROM-DE] und M.IP (Kosten/Klasse).
+            ip_of=function(id)
+                if ip_cache[id]~=nil then return ip_cache[id] or nil end
+                local items=item_records()
+                local it=items and items[id]
+                local info=it and it.ip and it.ip~=0 and item_data_module.IP[it.ip]
+                ip_cache[id]=info and {id=it.ip,class=info.class,cost=info.cost} or false
+                return ip_cache[id] or nil
+            end,
+            ip_value=function(ip) return class_values[ip.class] or 0 end,
+            -- 22.11. Deutsche Zaubertabelle aus CARTROM (nur lesen, Gegenprobe in parse_spells).
+            spell_info=function(id)
+                if state.spell_table==nil then
+                    local oks,t=pcall(item_data_module.parse_spells,function(off) return memory.read_u8(off,'CARTROM') end)
+                    state.spell_table=oks and t or false
+                    record_event('spell_data',state.spell_table and 'valid' or ('invalid:'..tostring(t)))
+                    log('Zaubertabelle aus ROM: '..(state.spell_table and 'bestaetigt' or 'nicht bestaetigt'))
+                end
+                return state.spell_table and state.spell_table[id] or nil
+            end,
+            -- 22.11. Gefahr des aktuellen Trupps aus dem Gedaechtnis (IP-/Sog-Regel).
+            battle_danger=function(ids)
+                if not (state.blog and state.blog_module) then return nil,#ids end
+                return state.blog_module.group_danger(state.blog.memory,ids,CFG.DANGER_MIN_BATTLES)
+            end})
+    else log('Kampfcontroller nicht geladen: '..tostring(bc)) end
+end
+local equipment=equipment_module.new({read8=r,frame=frame,accessory_plan=accessory_plan,
+    observe=function() return monitor_module.core.decode(r) end,
+    epoch=function() return state.input_epoch end,
+    emit=function(kind,details)
+        state.last='AUSRUESTUNG: '..kind
+        record_event(kind,details)
+        if kind~='equipment_input' then log('AUSRUESTUNG '..kind..': '..details) end
+        pcall(monitor.event,kind,details,monitor_module.core.decode(r))
+        if kind=='equipment_fault' or kind=='accessory_fault' then pcall(monitor.mark,'Ausrüstung Fehler') end
+    end,
+},{interval_floors=CFG.EQUIP_INTERVAL_FLOORS})
+equipment.enabled=CFG.AUTO_EQUIP
+state.equipment=equipment
+-- 17.11. Ergebnis fuer Nutzer: erreichte Etage, verstaendlicher Grund, Bestwert ueber alle Laeufe
+-- (Datei bestwert.txt) und eine Zeile je Lauf in lauf_uebersicht.csv (beides lokal im Lab-Ordner).
+local BEST_FILE=CFG.RUN_ROOT..'bestwert.txt'
+do
+    local f=CFG.RUN_RECORD and io.open(BEST_FILE,'r')
+    if f then
+        local txt=f:read('*a') or '';f:close()
+        state.best_floor=tonumber(txt:match('best_floor=(%d+)'))
+        state.best_floor_date=txt:match('date=([^\r\n]+)')
+    end
+end
+function state.dungeon_floor_now()
+    return state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1 or nil
+end
+local function friendly_end(reason)
+    local s=tostring(reason or '')
+    local counts=state.run_counts or {}
+    if state.goal_complete or counts.success then return 'Ziel erreicht',true end
+    if s:find('Ausgang der Ahnenhoehle') then return 'Gruppe besiegt (zurueck am Hoehleneingang)' end
+    if s:find('Pfad nicht gefunden') then return 'Kein Weg zur Treppe gefunden' end
+    if s:find('Bewegungsschleife') or s:find('ohne Fortschritt') or s:find('derselben Kante') then return 'Festgelaufen (Schleifenschutz)' end
+    if s:find('Lua gestoppt') then return 'Manuell gestoppt' end
+    if s:find('Feldsteuerung') then return 'Dialog oder Menue blieb offen' end
+    if s:find('Truhe') then return 'Truhe: Sicherheitsstopp' end
+    if s:find('Versorgung') or s:find('Optimal') then return 'Menue (Heilung/Ausruestung): Sicherheitsstopp' end
+    if s:find('Kampfmarker') or s:find('Flucht') then return 'Kampf: Sicherheitsstopp' end
+    if s=='Bot beendet' then return 'Aktionslimit erreicht' end
+    return 'Fehler: '..(s:match('^[^\n]*') or s):gsub('%[string "main"%]:%d+: ',''):sub(1,90)
+end
+local function finalize(reason)
+    local floor=state.dungeon_floor_now()
+    local text,success=friendly_end(reason)
+    local counts=state.run_counts or {}
+    local previous=state.best_floor
+    local record=floor~=nil and (previous==nil or floor>previous)
+    state.final={floor=floor,observed=state.floor,reason=text,success=success or false,record=record,
+        previous_best=previous,seconds=os.time()-(state.run_started or os.time()),
+        battles=state.battles or 0,chests=counts.chest_opened or 0}
+    if EPISODE then EPISODE.final=state.final end
+    log(string.format('ERGEBNIS: Etage %s erreicht - %s%s',tostring(floor or '?'),text,record and ' - NEUER BESTWERT!' or ''))
+    if not CFG.RUN_RECORD then return end
+    if record then
+        state.best_floor=floor
+        local f=io.open(BEST_FILE,'w')
+        if f then f:write('best_floor='..floor..'\ndate='..os.date('%Y-%m-%d %H:%M')..'\n');f:close() end
+    end
+    local path=CFG.RUN_ROOT..'lauf_uebersicht.csv'
+    local exists=io.open(path,'r')
+    if exists then exists:close() end
+    local f=io.open(path,'a')
+    if f then
+        if not exists then f:write('datum,startetage,erreichte_etage,grund,dauer_min,kaempfe,truhen,bestwert,lauf\n') end
+        f:write(string.format('%s,%s,%s,%s,%d,%d,%d,%s,%s\n',os.date('%Y-%m-%d %H:%M'),
+            tostring(state.start_dungeon_floor or ''),tostring(floor or ''),(text:gsub(',',' ')),
+            math.floor(state.final.seconds/60),state.final.battles,state.final.chests,record and 'neu' or '',
+            recorder.prefix and recorder.prefix:match('[^/\\]+$') or ''))
+        f:close()
+    end
+end
+-- 19.11. Messwrapper: dieselben Funktionen, nur mit Zeitmessung (alle Aufrufer profitieren).
+do
+    local raw_route,raw_move,raw_grass,raw_ready,raw_doors,raw_bounds,raw_event=
+        route,do_move,grass_cut,await_map_ready,scan_doors,scan_bounds,record_event
+    route=function(...) return timed('wegsuche',raw_route,...) end
+    do_move=function(...) return timed('bewegung',raw_move,...) end
+    grass_cut=function(...) return timed('gras',raw_grass,...) end
+    await_map_ready=function(...) return timed('karte_pruefen',raw_ready,...) end
+    scan_doors=function(...) return timed('karte_scannen',raw_doors,...) end
+    scan_bounds=function(...) return timed('karte_scannen',raw_bounds,...) end
+    record_event=function(...) return timed('ereignisse',raw_event,...) end
+end
+prof.start=prof.clock();prof.start_frame=0
+local capsule_names={[0]='Avor','Basuk','Craos','Dulan','Erik','Fran','Gordo'} -- [Nutzer 27.11.]
+-- 28.11. [Nutzer] Navigationsmessung (Schritt 1, nur messen): je Etage Schritte nach Ziel-Art,
+-- Zielwechsel, Kaempfe, Truhen und eine gute Reihenfolge ueber die tatsaechlich geoeffneten Truhen
+-- (Start -> Truhen -> Treppe; naechster Nachbar + 2-opt auf echten Wegstrecken der Etage).
+local function nav_state()
+    local n=state.nav
+    if not n or n.floor~=state.floor then
+        n={floor=state.floor,steps={},total=0,loot_switch=0,hunt_switch=0,battles0=state.battles or 0,opened={},plan=nil}
+        state.nav=n
+    end
+    return n
+end
+local function nav_plan(o,analysis)
+    local n=nav_state()
+    if n.plan or not analysis or not analysis.steps_between or not analysis.path_to then return end
+    local nodes={{kind='start',x=o.x,y=o.y}}
+    for _,c in ipairs(o.chests or {}) do
+        if c.valid and not c.open then
+            -- Truhe: das erreichbare Nachbarfeld mit dem kuerzesten Weg vom Start
+            local best
+            for _,d in ipairs(DIRS) do
+                local nx,ny=c.x+d.dx,c.y+d.dy
+                local q=analysis.path_to(nx,ny)
+                if q and (not best or #q<best.n) then best={x=nx,y=ny,n=#q} end
+            end
+            if best then nodes[#nodes+1]={kind='chest',index=c.index,x=best.x,y=best.y} end
+        end
+    end
+    nodes[#nodes+1]={kind='stairs',x=o.sx,y=o.sy}
+    local dist={}
+    for i,a in ipairs(nodes) do
+        dist[i]={}
+        for j,b in ipairs(nodes) do
+            dist[i][j]=i==j and 0 or analysis.steps_between(a.x,a.y,b.x,b.y)
+        end
+    end
+    n.plan={nodes=nodes,dist=dist}
+end
+local function nav_tour(plan,want,to_stairs)
+    local idx={}
+    for i,nd in ipairs(plan.nodes) do if nd.kind=='chest' and want[nd.index] then idx[#idx+1]=i end end
+    local last=#plan.nodes
+    local D=plan.dist
+    local function len(order)
+        local t,cur=0,1
+        for _,i in ipairs(order) do
+            local d=D[cur][i];if not d then return nil end
+            t=t+d;cur=i
+        end
+        if to_stairs then local d=D[cur][last];if not d then return nil end;t=t+d end
+        return t
+    end
+    local order,left,cur={},{},1
+    for _,i in ipairs(idx) do left[i]=true end
+    for _=1,#idx do
+        local bi,bd
+        for i in pairs(left) do
+            local d=D[cur][i]
+            if d and (not bd or d<bd or d==bd and i<bi) then bi,bd=i,d end
+        end
+        if not bi then return nil,#idx end
+        order[#order+1]=bi;left[bi]=nil;cur=bi
+    end
+    local best=len(order)
+    local improved=best~=nil
+    while improved do
+        improved=false
+        for i=1,#order-1 do
+            for j=i+1,#order do
+                local c={}
+                for k=1,i-1 do c[#c+1]=order[k] end
+                for k=j,i,-1 do c[#c+1]=order[k] end
+                for k=j+1,#order do c[#c+1]=order[k] end
+                local l=len(c)
+                if l and l<best then order,best,improved=c,l,true end
+            end
+        end
+    end
+    return best,#idx
+end
+local function nav_report(reason)
+    local n=state.nav
+    if not n or n.floor~=state.floor then return end
+    state.nav=nil
+    local opened,left=0,0
+    for _ in pairs(n.opened) do opened=opened+1 end
+    local tour,direct,planned='-','-',0
+    if n.plan then
+        for _,nd in ipairs(n.plan.nodes) do
+            if nd.kind=='chest' then planned=planned+1;if not n.opened[nd.index] then left=left+1 end end
+        end
+        local t=nav_tour(n.plan,n.opened,reason=='floor')
+        tour=t and tostring(t) or '?'
+        local d=n.plan.dist[1][#n.plan.nodes]
+        direct=d and tostring(d) or '?'
+    end
+    local kinds={}
+    for k,v in pairs(n.steps) do kinds[#kinds+1]=k..'='..v end
+    table.sort(kinds)
+    local details=string.format('reason=%s;floor=%d;steps=%d;%s;loot_switch=%d;hunt_switch=%d;battles=%d;chests=%d/%d;left=%d;tour=%s;direct=%s',
+        reason,n.floor,n.total,table.concat(kinds,';'),n.loot_switch,n.hunt_switch,(state.battles or 0)-n.battles0,
+        opened,planned,left,tour,direct)
+    record_event('nav_floor',details)
+    log('WEG '..details)
+end
+local function checklist_report()
+    if not loot_module or not loot_module.checklist then return end
+    local okd,o=pcall(monitor_module.core.decode,r)
+    if not okd or not o then return end
+    local all,st=loot_module.checklist(o,loot_values)
+    local parts={}
+    for k,v in pairs(st) do parts[#parts+1]=k..'='..(v and 1 or 0) end
+    table.sort(parts)
+    local txt=table.concat(parts,';')
+    if txt~=state.checklist_text then
+        state.checklist_text=txt
+        record_event('checklist',string.format('complete=%d;%s',all and 1 or 0,txt))
+        log('CHECKLISTE '..(all and 'KOMPLETT ' or '')..txt)
+    end
+end
+local function prof_report(reason)
+    pcall(nav_report,reason)
+    if state.tempo_save then pcall(state.tempo_save) end
+    pcall(checklist_report)
+    -- 27.11. [Nutzer]: Kapselbilanz (Schaden/Heilung) je Etagenwechsel und am Laufende.
+    if state.blog and state.blog.capsule_report then
+        local ok,lines=pcall(state.blog.capsule_report)
+        for _,l in ipairs(ok and lines or {}) do
+            record_event('capsule_stats','reason='..reason..';'..l)
+            local id=tonumber(l:match('^id=(%d+)'))
+            log('KAPSEL-BILANZ '..(capsule_names[id] or '?')..': '..l)
+        end
+    end
+    if not CFG.PERF_LOG or not prof.start then return end
+    local now=prof.clock()
+    local wall=now-prof.start
+    local frames=state.framecount-prof.start_frame
+    local parts,known={},0
+    for k,v in pairs(prof.t) do parts[#parts+1]={k,v};known=known+v end
+    table.sort(parts,function(a,b) return a[2]>b[2] end)
+    local txt={}
+    for _,p in ipairs(parts) do
+        if p[2]>=0.0005 then txt[#txt+1]=string.format('%s=%.2f/%d',p[1],p[2],prof.n[p[1]] or 0) end
+    end
+    local details=string.format('reason=%s;floor=%d;frames=%d;secs=%.2f;fps=%.1f;rest=%.2f;%s',reason,state.floor,
+        frames,wall,wall>0 and frames/wall or 0,math.max(0,wall-known),table.concat(txt,';'))
+    prof.t,prof.n={},{}
+    prof.start=prof.clock();prof.start_frame=state.framecount
+    record_event('perf_floor',details)
+    log('ZEIT '..details)
+end
+-- 19.11. Ressourcen knapp? Nur gelesene Werte (Inventar 7E:0A8D, Zauber/MP im Figurendatensatz).
+local function low_resources(o)
+    if not o.party_valid then return false end
+    for _,id in ipairs({2,3,4}) do if (o.inventory[id] or 0)>0 then return false end end
+    local mp_items=(o.inventory[5] or 0)+(o.inventory[6] or 0)+(o.inventory[7] or 0)
+    local revive_items=(o.inventory[8] or 0)+(o.inventory[9] or 0)
+    local hp,mx,low,down=0,0,1,false
+    for _,c in ipairs(o.party) do
+        local fallen=c.hp==0 or math.floor(c.status/4)%2==1
+        if fallen then down=true
+        elseif c.max_hp>0 then
+            hp=hp+c.hp;mx=mx+c.max_hp;low=math.min(low,c.hp/c.max_hp)
+            for _,sp in ipairs(c.healing_spells) do
+                local info=spell_module.spells[sp]
+                -- Heilzauber bekannt und MP-Items vorhanden: MP auffuellen ist eine Ressource.
+                if info and info.prior and mp_items>0 then return false end
+                -- 19.11.: Helfer zaehlt jetzt als Heilmittel (Rueckfall im Zauber-Controller).
+                if info and info.prior and c.mp>=info.mp then return false end -- Serum (ohne prior) heilt keine KP
+            end
+        end
+    end
+    if mx==0 then return false end
+    local frac=hp/mx
+    return frac<CFG.LOW_RESOURCE_PARTY or low<CFG.LOW_RESOURCE_MEMBER
+        or down and revive_items==0 and frac<CFG.LOW_RESOURCE_DOWN_PARTY
+end
+-- 19.11. Schwung ins Leere: moved=true, wenn sich danach ein Feldgegner bewegt hat.
+local function swing_once()
+    if battle() or field_input_blocked() then return false,false end
+    local before=record_enemies()
+    hold({B=true},CFG.GRASS_B_FRAMES)
+    idle(CFG.GRASS_WAIT_FRAMES)
+    return record_enemies()~=before,before~=''
+end
+local cleaned=false
+local function cleanup(reason)
+    if cleaned then return end
+    cleaned=true
+    pcall(joypad.set,{},1)
+    pcall(prof_report,'end')
+    pcall(finalize,reason)
+    if recorder.handle then
+        pcall(function() recorder.handle:flush();recorder.handle:close() end)
+        recorder.handle=nil;recorder.enabled=false
+    end
+    pcall(monitor.finish,state.final and ('Etage '..tostring(state.final.floor or '?')..' - '..state.final.reason) or reason)
+end
+if EPISODE then EPISODE.cleanup=cleanup
+elseif event and event.onexit then event.onexit(function() cleanup('Lua gestoppt') end,'Lufia Bot+Monitor Abschluss') end
+local function run()
+-- 26.11.: Zufall je Lauf neu (Treppenpause); os.clock unterscheidet Starts in derselben Sekunde.
+pcall(function() math.randomseed(os.time()+math.floor((os.clock() or 0)*1000)) end)
+log('Ahnenhoehlen-Bot v1.7.9 + Live-Monitor gestartet. Heilung: '..tostring(CFG.AUTO_HEAL)..'; Truhen: '..tostring(CFG.AUTO_LOOT)..'; Optimal: '..tostring(CFG.AUTO_EQUIP))
+log('12.11.: Ringe/Steine '..tostring(CFG.AUTO_EQUIP and CFG.AUTO_ACCESSORIES)..'; MP-Items '..tostring(CFG.AUTO_HEAL and CFG.AUTO_FIELD_SPELLS and CFG.AUTO_MP_ITEMS)..'; Miracle nach Regain.')
+log('Heilzauber-Test 11.11.: Feldzauber '..tostring(CFG.AUTO_HEAL and CFG.AUTO_FIELD_SPELLS)..'; Strong vor Items, Rally vor Valor; Kampfpausen mit fruehem Marker-Ende.')
+log('Kampfmodus: '..CFG.COMBAT_MODE..' | kontrollierter 10-Oberrand: '..tostring(CFG.TRY_TOP_EDGE_10)..' | risikogewichtete Wege')
+log('Nur dieses Skript mit Frame-/Controller-Steuerung starten; Monitor wird automatisch geladen.')
+log('Navigation: Schleifenschutz aktiv; Erholungsroute maximal 8 Schritte, jeder Schritt erneut geprueft.')
+log('Versorgung: Regain-Wiederbelebung, Kraftwasser, Hi-/Ex-Potion; neue Itempfade im Emulator pruefen.')
+local old_sig=signature()
+local x0,y0=pos()
+local gx0,gy0=stairs()
+local function ready()
+    local px,py=pos()
+    local tx,ty=stairs()
+    local ox,oy=spawn()
+    return valid(px,py) and valid(tx,ty) and not (tx==0 and ty==0)
+        and valid(ox,oy) and not (ox==0 and oy==0)
+        and not battle()
+end
+if not ready() then
+    log('Treppenkoordinaten noch nicht gueltig (z.B. 0,0). Warte auf geladene Etage ...')
+    for i=1,CFG.INIT_WAIT_FRAMES do
+        frame({})
+        if ready() then break end
+    end
+end
+assert(ready(), 'Keine voll geladene Ahnenhoehlen-Etage erkannt: bitte im Dungeon starten.')
+old_sig=signature()
+assert(await_map_ready('Skriptstart',CFG.INIT_WAIT_FRAMES),
+    'Kartenraster beim Skriptstart ungueltig oder noch nicht bereit.')
+scan_doors()
+scan_bounds()
+if CFG.TARGET_FLOOR_IS_ABSOLUTE then
+    local raw_floor=r(0x1E696)
+    local start_floor=CFG.START_DUNGEON_FLOOR or (raw_floor>=2 and raw_floor<=100 and raw_floor-1 or nil)
+    if start_floor then
+        state.start_dungeon_floor=start_floor;state.target_dungeon_floor=CFG.TARGET_FLOOR
+        CFG.TARGET_FLOOR=math.max(1,state.target_dungeon_floor-start_floor+1)
+        log(string.format('Dungeon-Ziel %d; Startetage %d; Stopp bei beobachteter Etage %d (Header-Zuordnung pruefen).',
+            state.target_dungeon_floor,start_floor,CFG.TARGET_FLOOR))
+    else
+        log('Absolute Startetage unklar; Ziel wird ab Skriptstart gezaehlt. START_DUNGEON_FLOOR kann die Zuordnung vorgeben.')
+    end
+end
+state.floor_raw_seen=r(0x1E696);state.floor_counted_frame=state.framecount
+record_start()
+record_floor('script_start')
+local monitor_ok,monitor_error=pcall(monitor.tick,true)
+if not monitor_ok then
+    monitor_failed=true
+    log('MONITOR deaktiviert: '..tostring(monitor_error))
+    pcall(monitor.finish,'Diagnosefehler: '..tostring(monitor_error))
+end
+x0,y0=pos();gx0,gy0=stairs()
+state.spawned_on_stairs=(x0==gx0 and y0==gy0)
+local last_open_mask=r(0x1E733)
+log(string.format('Start (%d,%d), Treppe (%d,%d); RAM-Treppe wird bei jedem Schritt neu gelesen.',x0,y0,gx0,gy0))
+
+while state.actions < CFG.MAX_ACTIONS
+    and (state.floor<CFG.TARGET_FLOOR or CFG.LOOT_TARGET_FLOOR and state.floor==CFG.TARGET_FLOOR) do
+    if state.manual_pause then frame({}) end -- re-observe after manual takeover
+    if battle() then remember_encounter();resolve_battle() end
+    if field_input_blocked() then
+        local resumed=await_field_control('Dialog/Menue/Laden')
+        if resumed=='battle' then remember_encounter();resolve_battle()
+        elseif resumed~='ready' then
+            record_event('stop_field_wait',resumed)
+            error('Feldsteuerung nicht wieder bereit. Dialog/Menue manuell schliessen und neu starten.')
+        end
+    end
+    ensure_not_dead('Wegsuche')
+    if r(0x1E733)~=last_open_mask then
+        record_event('chest_context_changed',last_open_mask..'>'..r(0x1E733))
+        clear_soft_blocks()
+        last_open_mask=r(0x1E733)
+    end
+    local x,y=pos();local gx,gy=stairs()
+    if not valid(x,y) or not valid(gx,gy) then
+        state.last='Uebergang: warte'
+        idle(30)
+    else
+        -- 17.11.: 7F:E696 wird laut US-Decomp (Lufia2CaveBuildFloor) erst NACH dem fertigen Etagenaufbau
+        -- erhoeht [Hypothese, DE ungeprueft] -> zweites Wechselsignal, falls Treppe/Start gleich bleiben
+        -- (Lauf 175056). Kurz nach einer gezaehlten Etage nur nachziehen, nie doppelt zaehlen.
+        local raw_changed=r(0x1E696)~=state.floor_raw_seen
+        if raw_changed and signature()==old_sig and state.framecount-(state.floor_counted_frame or -10000)<600 then
+            state.floor_raw_seen=r(0x1E696);raw_changed=false
+        end
+        if raw_changed and signature()==old_sig then
+            record_event('floor_counter_change',string.format('raw=%s>%d;sig=%s',tostring(state.floor_raw_seen),r(0x1E696),old_sig))
+        end
+        if signature()~=old_sig or raw_changed then
+            log('Header-Ziel geaendert: '..old_sig..' -> '..signature())
+            old_sig=signature();state.blocked={};state.edgefails={};state.danger_edges={};state.safety_mode=2;state.attack_repeat={};state.failures=0;state.last_move_from=nil;state.last_plan_safety=nil
+            -- 19.11. Kampf waehrend des Kartenwartens [DE, Session 190433 Ep. 3, Etage 8: Kontakt direkt
+            -- nach Ankunft, Wartezeit lief ohne Eingabe ab -> Stopp mitten im Kampf]: erst kaempfen.
+            local map_ok=await_map_ready('Headerwechsel',CFG.INIT_WAIT_FRAMES)
+            for _=1,3 do
+                if map_ok or not battle() then break end
+                record_event('battle_during_map_wait','floor='..(state.floor+1))
+                remember_encounter();resolve_battle()
+                ensure_not_dead('Kampf beim Etagenwechsel')
+                map_ok=await_map_ready('Headerwechsel nach Kampf',CFG.INIT_WAIT_FRAMES)
+            end
+            assert(map_ok,'Kartenraster bei Headerwechsel nicht bereit.')
+            report_left_chests()
+            prof_report('floor')
+            state.floor=state.floor+1
+            state.floor_raw_seen=r(0x1E696);state.floor_counted_frame=state.framecount
+            clear_soft_blocks();state.no_path_recoveries=0;state.no_path_settles=0;state.no_path_sidesteps=0
+            state.stair_retries=0;state.last_move_attempt=nil;state.swings=0;state.deadly_guard=0;state.deadly_slot_blocks={};state.flees_floor=0
+            scan_doors()
+            scan_bounds()
+            record_floor('header_change')
+            x,y=pos();gx,gy=stairs()
+            state.spawned_on_stairs=(x==gx and y==gy)
+            if state.floor>=CFG.TARGET_FLOOR and not CFG.LOOT_TARGET_FLOOR then break end
+        end
+        -- 28.11. [Nutzer]: Menue kostet Zeit; direkt nach einer Flucht neben einem Gegner beginnt beim
+        -- Zurueckkehren auf die Karte derselbe Kampf erneut -> dort nicht im Feld heilen.
+        -- 28.11. [DE-Lauf 204429]: das galt auch fuers Kapselmenue (Ninja-Trupp lief hinterher, Kapselmenue
+        -- -> Kampf mit 35 % KP). Jetzt allgemein: kein Feldmenue (Heilen/Kapsel), solange ein aktiver
+        -- Feldgegner hoechstens 1 Feld entfernt steht.
+        local heal_blocked=false
+        do
+            for i=8,39 do
+                if r(0x0622+i)==0x00 and md(x,y,r(0x06BA+i),r(0x06E2+i))<=1 then heal_blocked=true;break end
+            end
+            if heal_blocked and not state.heal_block_logged then
+                state.heal_block_logged=true
+                record_event('heal_blocked','reason=enemy_adjacent;x='..x..';y='..y)
+                log('Gegner direkt daneben: kein Heil-/Kapselmenue.')
+            elseif not heal_blocked then state.heal_block_logged=nil end
+        end
+        if CFG.AUTO_HEAL and not heal_blocked then
+            do
+                local df=state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1
+                local top=CFG.FULL_HEAL_FROM_FLOOR~=nil and (CFG.FULL_HEAL_FROM_FLOOR<=1 or df~=nil and df>=CFG.FULL_HEAL_FROM_FLOOR)
+                    or CFG.CLEAR_UNTIL_FLOOR and df~=nil and df<=CFG.CLEAR_UNTIL_FLOOR or false
+                local below=0.95
+                for _,step in ipairs(CFG.SPELL_TOPOFF_BELOW or {}) do
+                    if df~=nil and df<=step.upto then below=step.below;break end
+                end
+                for _,t in ipairs(state.full_heal_tables or {}) do t.top_off=top;t.top_off_below=below end
+                if below~=state.topoff_below_logged then
+                    state.topoff_below_logged=below
+                    record_event('spell_topoff_below',string.format('below=%.2f;floor=%s',below,tostring(df)))
+                end
+                if top~=state.full_heal_logged then
+                    state.full_heal_logged=top
+                    record_event('full_heal_mode',string.format('on=%d;floor=%s',top and 1 or 0,tostring(df)))
+                    log('Vollheilung nach Kaempfen: '..tostring(top)..' (Etage '..tostring(df)..')')
+                end
+            end
+            -- Erreichbares, unbenutztes Heilfeld: KP-Traenke und Heilzauber zurueckstellen,
+            -- und MP-Items (dienen nur dem Heilzauber) solange niemand kritisch ist. Wiederbelebung bleibt.
+            local defer_to_tile=false
+            do
+                local hx,hy=heal_tile()
+                if hx and heal_tile_needed() then
+                    local _,_,low=party_hp()
+                    if low>=CFG.HEAL_CRITICAL_THRESHOLD then
+                        local hpath=route(x,y,hx,hy)
+                        defer_to_tile=hpath~=nil and #hpath<=CFG.HEAL_TILE_MAX_STEPS
+                    end
+                end
+            end
+            for _,controller in ipairs(recovery_controllers) do
+                local deferred=defer_to_tile and (controller==state.spell_controller
+                    or controller.settings and (controller.settings.mode=='hp' or controller.settings.mode=='mp'))
+                if deferred then goto next_recovery end
+                local previous_recovery=state.healing
+                state.healing=controller
+                local outcome,detail=timed('versorgung',controller.run)
+                if outcome=='skipped' then state.healing=previous_recovery
+                elseif outcome=='fault' and controller.settings and (controller.settings.mode=='stat' or controller.settings.mode=='curse')
+                    and await_map_ready('Nach Stat-Item-Fehler',CFG.INIT_WAIT_FRAMES) then
+                    -- Stat-Items sind nicht ueberlebenswichtig: Controller bleibt aus, Lauf geht weiter.
+                    log('Stat-Item deaktiviert: '..tostring(detail))
+                    state.healing=previous_recovery
+                    x,y=pos();gx,gy=stairs()
+                elseif outcome=='fault' and tostring(detail):find('battle_interrupted',1,true) then
+                    -- 26.11. [DE, Lauf 200224 Etage 39]: Kampf mitten im Heilmenue -> vorher Laufende.
+                    -- Das Spiel schliesst das Menue selbst; Kampf fuehren, Controller wieder freigeben.
+                    controller.disabled=false
+                    record_event('recovery_battle_interrupted',tostring(controller.name))
+                    log('Versorgung durch Kampf unterbrochen: Kampf wird gefuehrt, danach weiter.')
+                    state.healing=previous_recovery
+                    assert(map_ready_or_fight('Nach Kampf im Menue',CFG.INIT_WAIT_FRAMES),'Karte nach Kampf im Menue nicht bereit.')
+                    goto next_decision
+                elseif outcome=='fault' then
+                    error('Versorgung kontrolliert gestoppt: '..tostring(detail)..'. Details im Recorder/Monitor.')
+                elseif outcome=='healed' or outcome=='revived' or outcome=='restored' or outcome=='boosted' or outcome=='cured' or outcome=='uncursed' then
+                    -- 26.11.: nach geloestem Fluch Optimal erneut, damit ggf. Besseres angelegt wird.
+                    if outcome=='uncursed' and state.equipment then state.equipment.pending=true end
+                    clear_soft_blocks()
+                    assert(map_ready_or_fight('Nach Versorgung',CFG.INIT_WAIT_FRAMES),'Karte nach Versorgungsmenue nicht bereit.')
+                    x,y=pos();gx,gy=stairs()
+                    -- Refilled MP: let the spell controller heal before any potion is spent.
+                    if outcome=='restored' then goto next_decision end
+                end
+                ::next_recovery::
+            end
+        end
+        if state.capsule_feed and not heal_blocked then
+            -- 25.11.: nach jedem Kampf (und einmal zu Beginn) kurz ins Kapselmenue: Wunsch lesen, ggf. fuettern.
+            local outcome,detail=timed('kapsel',state.capsule_feed.run)
+            if outcome=='fed' or outcome=='peeked' or outcome=='fault' then
+                if outcome=='fault' then log('Kapsel-Fuettern fuer diesen Lauf aus: '..tostring(detail)) end
+                clear_soft_blocks()
+                assert(map_ready_or_fight('Nach Kapselmenue',CFG.INIT_WAIT_FRAMES),'Karte nach Kapselmenue nicht bereit.')
+                x,y=pos();gx,gy=stairs()
+            end
+        end
+        if CFG.AUTO_EQUIP then
+            local outcome,detail=timed('ausruestung',equipment.run,state.floor)
+            if outcome=='fault' then
+                error('Optimal kontrolliert gestoppt: '..tostring(detail)..'. Details im Monitor.')
+            elseif outcome=='interrupted' then
+                goto next_decision
+            elseif outcome=='optimized' then
+                clear_soft_blocks()
+                assert(map_ready_or_fight('Nach Optimal',CFG.INIT_WAIT_FRAMES),'Karte nach Ausruestung nicht bereit.')
+                x,y=pos();gx,gy=stairs()
+            end
+        end
+        -- Bereits beobachtete blockierte 10-Kanten bleiben dauerhaft blockiert.
+        local path,reason=route(x,y,gx,gy)
+        if not path and next(state.soft_blocked) and state.no_path_recoveries<CFG.NO_PATH_RECOVERY_LIMIT then
+            state.no_path_recoveries=state.no_path_recoveries+1
+            record_event('wait_temporary_blocks','attempt='..state.no_path_recoveries)
+            log('Kein Pfad wegen temporaerer Blockaden: Controller frei, begrenzt warten.')
+            idle(CFG.SOFT_BLOCK_FRAMES)
+            if field_input_blocked() then
+                local resumed=await_field_control('Interaktion nach Bewegungssperre')
+                if resumed~='ready' then error('Interaktion nicht beendet; kontrollierter Stopp.') end
+            end
+            assert(map_ready_or_fight('Neue Wegpruefung',CFG.INIT_WAIT_FRAMES),'Karte nach Unterbrechung nicht bereit.')
+            clear_soft_blocks()
+            x,y=pos();gx,gy=stairs()
+            path,reason=route(x,y,gx,gy)
+        end
+        if not path then
+            local occupied=next(state.soft_blocked)~=nil
+            -- 15.11. (a) Belegte Bodenkante (Gegner/Figur im Weg): Gegner ziehen nur, wenn Maxim
+            -- geht [DE beobachtet, Lauf 115901]. Daher ein Schritt zur Seite und zurueck statt Warten.
+            -- Ein Kontakt dabei ist ein normaler Kampf (Kampfmodus attack).
+            if occupied and CFG.SWING_WAIT and not state.swing_off and (state.swings or 0)<CFG.SWING_LIMIT then
+                local moved,visible=false,false
+                for _=1,CFG.SWING_TRIES do
+                    state.swings=(state.swings or 0)+1;state.actions=state.actions+1
+                    local m,v=swing_once()
+                    visible=visible or v
+                    if v then state.swing_probe=(state.swing_probe or 0)+1 end
+                    if m then moved=true;state.swing_moved=(state.swing_moved or 0)+1;break end
+                    if battle() then break end
+                end
+                record_event('no_path_swing',string.format('moved=%d;visible=%d;swings=%d;probe=%d/%d',
+                    moved and 1 or 0,visible and 1 or 0,state.swings,state.swing_moved or 0,state.swing_probe or 0))
+                if battle() then remember_encounter();resolve_battle();goto next_decision end
+                if (state.swing_probe or 0)>=CFG.SWING_PROBE and (state.swing_moved or 0)==0 then
+                    state.swing_off=true
+                    record_event('swing_disabled','probe='..state.swing_probe)
+                    log('Schwingen bewegt hier keine Gegner: abgeschaltet, weiter mit Ausweichschritten.')
+                end
+                if moved then
+                    log('Kein Pfad, Kante belegt: Schwung ins Leere, Gegner hat sich bewegt.')
+                    clear_soft_blocks();state.no_path_recoveries=0
+                    goto next_decision
+                end
+            end
+            if occupied and state.no_path_sidesteps<CFG.NO_PATH_SIDESTEP_LIMIT then
+                state.no_path_sidesteps=state.no_path_sidesteps+1
+                local n=state.no_path_sidesteps
+                local chosen,result,back_result
+                for k=0,3 do
+                    local dir=DIRS[(n+k)%4+1]
+                    local nx,ny=x+dir.dx,y+dir.dy
+                    if not (nx==gx and ny==gy) and recovery_step_allowed(x,y,dir,{kind='sidestep',x=-1,y=-1}) then
+                        chosen=dir;break
+                    end
+                end
+                if chosen then
+                    result=do_move(chosen,gx,gy)
+                    state.actions=state.actions+1
+                    if result=='moved' then
+                        local back
+                        for _,d in ipairs(DIRS) do if d.dx==-chosen.dx and d.dy==-chosen.dy then back=d end end
+                        local sx,sy=pos()
+                        if back and recovery_step_allowed(sx,sy,back,{kind='sidestep',x=x,y=y}) then
+                            back_result=do_move(back,gx,gy)
+                            state.actions=state.actions+1
+                        end
+                    end
+                end
+                record_event('no_path_sidestep',string.format('attempt=%d;dir=%s;result=%s;back=%s',
+                    n,chosen and chosen.name or 'none',tostring(result),tostring(back_result)))
+                log(string.format('Kein Pfad, Kante belegt: Ausweichschritt %d (%s -> %s/%s).',
+                    n,chosen and chosen.name or 'keiner',tostring(result),tostring(back_result)))
+                if result~='battle' and back_result~='battle' then clear_soft_blocks() end
+                state.no_path_recoveries=0
+                goto next_decision
+            end
+            -- (b) Ohne Belegung (Laeufe 151011/175056: direkt nach dem Treppen-Ladebildschirm):
+            -- Etagenkopf kann noch alt oder die Karte unfertig sein. Begrenzt nachladen.
+            if state.no_path_settles<CFG.NO_PATH_SETTLE_LIMIT then
+                state.no_path_settles=state.no_path_settles+1
+                record_event('no_path_settle',string.format('attempt=%d;sig=%s;occupied=%s',
+                    state.no_path_settles,old_sig,tostring(occupied)))
+                log('Kein Pfad: Etagenkopf/Karte neu einlesen (Versuch '..state.no_path_settles..').')
+                for _=1,CFG.NO_PATH_SETTLE_FRAMES do
+                    frame({})
+                    if battle() or signature()~=old_sig or r(0x1E696)~=state.floor_raw_seen then break end
+                end
+                -- Neue Signatur: der Etagenwechsel-Zweig oben uebernimmt im naechsten Durchlauf.
+                if not battle() and signature()==old_sig and r(0x1E696)==state.floor_raw_seen then
+                    if await_map_ready('Kein Pfad',CFG.INIT_WAIT_FRAMES) then scan_doors();scan_bounds() end
+                    clear_soft_blocks()
+                end
+                goto next_decision
+            end
+            log('STOP: '..reason..string.format(' | pos=(%d,%d) stair=(%d,%d)',x,y,gx,gy))
+            if next(state.danger_edges) then log('ENGSTELLE: Kampf oder bewusstes Weglocken erforderlich; wiederholte Kampfkante bleibt gesperrt.') end
+            record_event('stop_no_path',reason)
+            error('Pfad nicht gefunden; keine zufaelligen Bewegungen ausgefuehrt.')
+        end
+        -- Verstecktes Heilfeld: angekommen -> Wirkung protokollieren, sonst bei Bedarf ansteuern.
+        local heal_choice
+        do
+            local hx,hy,key=heal_tile()
+            if hx and x==hx and y==hy then
+                idle(CFG.HEAL_TILE_SETTLE_FRAMES or 30)
+                local hp,mx=party_hp()
+                state.heal_tiles_used[key]=true
+                local before=state.heal_tile_hp_before
+                local details=string.format('x=%d;y=%d;hp=%d>%d/%d;requests=%02X',hx,hy,before or -1,hp,mx,r(0x05B7))
+                record_event(not before and 'heal_tile_passed' or hp>before and 'heal_tile_used' or 'heal_tile_no_effect',details)
+                log('HEILFELD '..details)
+                state.heal_tile_hp_before=nil
+                goto next_decision
+            elseif hx then
+                local need=heal_tile_needed()
+                if need then
+                    local hpath=route(x,y,hx,hy)
+                    if hpath and #hpath>0 and #hpath<=CFG.HEAL_TILE_MAX_STEPS then
+                        heal_choice={x=hx,y=hy,key=key,reason=need}
+                        path=hpath
+                        state.heal_tile_hp_before=(party_hp())
+                        if state.heal_tile_announced~=key then
+                            state.heal_tile_announced=key
+                            local details=string.format('x=%d;y=%d;steps=%d;reason=%s;tile=%02X',hx,hy,#hpath,need,tile(hx,hy))
+                            record_event('heal_tile_target',details);log('HEILFELD Ziel '..details)
+                        end
+                    end
+                end
+            end
+        end
+        local loot_choice,loot_handled,hunt_choice
+        local scarce=false
+        -- 24.11. [Nutzer]: Start auf der Treppe -> der Treppenweg ist leer (#path==0) und Truhen/Jagd
+        -- wurden nie geprueft; der Bot ging sofort wieder hinunter (Laeufe 202202/210046, Etage 6:
+        -- 0 Schritte, 0 Truhen). Jetzt auch dann planen; verlaesst er die Treppe, endet der Sonderfall.
+        if state.spawned_on_stairs and (x~=gx or y~=gy) then state.spawned_on_stairs=false end
+        local explore=#path>0 or state.spawned_on_stairs
+        if CFG.LOW_RESOURCE_RUSH and explore then
+            scarce=low_resources(timed('lesen',monitor_module.core.decode,r))
+            if scarce~=(state.scarce or false) then
+                state.scarce=scarce
+                local hp,mx,low=party_hp()
+                record_event('low_resources',string.format('on=%d;hp=%d/%d;low=%.2f',scarce and 1 or 0,hp,mx,low))
+                log(scarce and 'KNAPP: keine Heilmittel, Gruppe angeschlagen -> keine normale Jagd, nur Truhen ohne Gegner im Weg und Kloetze.'
+                    or 'Ressourcen wieder ausreichend: Truhen/Jagd erlaubt.')
+            end
+        end
+        if CFG.AUTO_LOOT and explore and not heal_choice then
+            local o=timed('lesen',monitor_module.core.decode,r)
+            o.loot_floor=CFG.START_DUNGEON_FLOOR and CFG.START_DUNGEON_FLOOR+state.floor-1
+                or (o.floor_raw>1 and o.floor_raw-1 or state.floor)
+            local enemies=timed('gegnerkarte',enemy_map)
+            local analysis=timed('truhen_wege',monitor_module.core.analyze_routes,o,loot_edge,enemies,{enemy_cost=12,near_cost=1})
+            if analysis and not nav_state().plan then timed('weg_messung',pcall,nav_plan,o,analysis) end
+            local ranks
+            loot_choice,ranks=timed('truhen_wahl',loot_module.choose,o,analysis,state.loot,loot_values)
+            state.loot.ranks=ranks
+            state.loot.last_chests=o.chests;state.loot.last_floor=state.floor
+            hunt_choice=timed('jagd',choose_hunt,o,analysis,loot_choice,x,y,o.loot_floor,old_sig..':'..state.floor,
+                monitor_module.core.field_encounters)
+            -- 19.11. Knapp-Regel nur fuer das Riskante [Nutzer: Kloetze ungefaehrlich, viel EXP;
+            -- Truhen sind ohne Heilmittel die einzige Nachschubquelle]. Lauf 142606 Etage 11-13:
+            -- die alte Fassung sperrte alle Truhen und zwei Kloetze.
+            if scarce then
+                if hunt_choice and not hunt_choice.core then hunt_choice=nil end
+                local rt=loot_choice and loot_choice.route
+                if rt and (rt.enemies_on or rt.on or 0)>0 then loot_choice=nil end
+            end
+            if hunt_choice then
+                loot_choice=nil
+                if state.hunt.announced~=hunt_choice.slot then
+                    state.hunt.announced=hunt_choice.slot
+                    local details=string.format('slot=%d;x=%d;y=%d;steps=%d;behind=%s;facing=%d;core=%s;ids=%s;adjacent=%d;on_way=%s',
+                        hunt_choice.slot,hunt_choice.x,hunt_choice.y,#hunt_choice.path,
+                        tostring(hunt_choice.behind),r(0x0692+hunt_choice.slot),
+                        tostring(hunt_choice.core),tostring(hunt_choice.ids),hunt_choice.adjacent and 1 or 0,
+                        tostring(hunt_choice.extra))
+                    record_event('hunt_target',details);log('JAGD '..details)
+                    local nv=nav_state();nv.hunt_switch=nv.hunt_switch+1
+                end
+                path=hunt_choice.path
+            end
+            if loot_choice then
+                local c=loot_choice.chest
+                local old_selected=state.loot.selected
+                state.loot.selected=c.index
+                if old_selected~=c.index then
+                    local details=string.format('index=%d;%s;value=%.1f;detour=%d;score=%.1f',
+                        c.index,c.name,loot_choice.value,loot_choice.route.detour,loot_choice.score)
+                    local pk=state.loot.pickup
+                    if pk and pk.index==c.index then
+                        details=details..string.format(';pickup_via=%d;extra=%d',pk.via,pk.extra)
+                    end
+                    if (state.loot.early_bonus or 0)>0 then
+                        details=details..string.format(';early_bonus=%d',state.loot.early_bonus)
+                    end
+                    record_event('loot_target',details);log('TRUHE '..details)
+                    local nv=nav_state();nv.loot_switch=nv.loot_switch+1
+                end
+                if #loot_choice.route.path>0 then
+                    path=loot_choice.route.path
+                    monitor.set_plan({action='Truhe '..c.index..': '..path[1].name,steps=#path,
+                        score=loot_choice.score,safety=2,unknown=false,x=x,y=y,signature=o.signature})
+                else
+                    loot_handled=true;state.actions=state.actions+1
+                    record_event('chest_attempt','index='..c.index..';raw='..c.raw)
+                    local outcome,detail=timed('truhe_oeffnen',loot_module.open,{read8=r,frame=frame,
+                        observe=function() return monitor_module.core.decode(r) end,
+                        epoch=function() return state.input_epoch end},c)
+                    state.loot.target=nil;state.loot.selected=nil
+                    state.loot.failed[c.index]=true -- one bounded interaction per chest per floor
+                    if outcome=='opened' then
+                        nav_state().opened[c.index]=true
+                        equipment.note_loot(c,detail.received)
+                        if c.blue and detail.received and c.kind~='spell' then
+                            state.blue_items=state.blue_items or {};state.blue_items[c.id]=true
+                        end
+                        local points=0
+                        if detail.received and not state.loot.credited[c.index] then
+                            points=loot_choice.value;state.loot.credited[c.index]=true
+                            state.loot.points=state.loot.points+points
+                        end
+                        local details=string.format('index=%d;%s;received=%s;points=%.1f;mask=%d;blue=%d',
+                            c.index,c.name,tostring(detail.received),points,detail.mask or o.open_mask,c.blue and 1 or 0)
+                        record_event('chest_opened',details);log('TRUHE offen: '..details)
+                        clear_soft_blocks()
+                        assert(map_ready_or_fight('Nach Truhe',CFG.INIT_WAIT_FRAMES),'Karte nach Truhe nicht bereit.')
+                    elseif outcome=='battle' then remember_encounter();resolve_battle()
+                    elseif outcome=='paused' or outcome=='skipped' then record_event('chest_interrupted',outcome..':'..tostring(detail))
+                    elseif outcome=='opening_not_observed' then
+                        record_event('chest_skipped',outcome);log('TRUHE nicht bestaetigt; weiter zur Treppe.')
+                    else
+                        record_event('chest_fault',outcome);pcall(monitor.mark,'Truhe Fehler')
+                        error('Truheninteraktion kontrolliert gestoppt: '..outcome)
+                    end
+                end
+            else
+                -- 20.11. Ziel fallen gelassen: Grund protokollieren (Lauf 191152 Etage 17).
+                local prev=state.loot.selected
+                if prev then
+                    local why=state.loot.why and state.loot.why[prev] or (hunt_choice and 'hunt') or (scarce and 'scarce') or 'unknown'
+                    local hp,mx=party_hp()
+                    local details=string.format('index=%d;why=%s;hp=%d/%d',prev,why,hp,mx)
+                    record_event('loot_dropped',details);log('TRUHE verworfen: '..details)
+                end
+                state.loot.selected=nil
+            end
+        end
+        if not loot_handled and not loot_choice and not heal_choice and not hunt_choice and state.floor>=CFG.TARGET_FLOOR and CFG.LOOT_TARGET_FLOOR then
+            state.goal_complete=true
+            record_event('target_floor_collected','observed_floor='..state.floor)
+            break
+        end
+        if loot_handled then
+            idle(1) -- fresh field/party/chest observation before another plan
+        elseif #path==0 then
+            local outcome
+            if state.spawned_on_stairs then outcome=retrigger_stair(old_sig,x,y)
+            else
+                outcome=await_floor(old_sig,x,y,CFG.STAIR_INITIAL_WAIT_FRAMES)
+                if outcome=='unknown' then outcome=retrigger_stair(old_sig,x,y) end
+            end
+            if outcome=='battle' then remember_encounter();resolve_battle()
+            elseif outcome=='floor' then
+                local ns=signature()
+                log('Neue Etage erkannt: '..ns)
+                record_event('floor_change',ns)
+                report_left_chests()
+                prof_report('floor')
+                state.floor=state.floor+1
+                state.floor_raw_seen=r(0x1E696);state.floor_counted_frame=state.framecount
+                clear_soft_blocks();state.no_path_recoveries=0;state.no_path_settles=0;state.no_path_sidesteps=0
+                state.stair_retries=0;state.last_move_attempt=nil;state.swings=0;state.deadly_guard=0;state.deadly_slot_blocks={};state.flees_floor=0
+                old_sig=ns
+                state.blocked={};state.edgefails={};state.danger_edges={};state.safety_mode=2;state.attack_repeat={};state.failures=0;state.last_move_from=nil;state.last_plan_safety=nil
+                scan_doors()
+                scan_bounds()
+                record_floor('stairs')
+                local px,py=pos();local tx,ty=stairs()
+                state.spawned_on_stairs=(px==tx and py==ty)
+            elseif outcome=='replan' or outcome=='paused' then
+                state.last_move_attempt=nil
+                state.last='Treppenwarten unterbrochen; Zustand neu pruefen'
+                idle(1)
+            else
+                -- Auf dem Trigger oder im Ladebildschirm. Nicht blind weiterlaufen.
+                error('Auf Treppe, aber kein abgeschlossener Wechsel in Wartefrist.')
+            end
+        else
+            local goal=heal_choice and {kind='heal',x=heal_choice.x,y=heal_choice.y,key=heal_choice.key}
+                or loot_choice and {kind='chest',index=loot_choice.chest.index,
+                x=loot_choice.chest.x,y=loot_choice.chest.y,raw=loot_choice.chest.raw}
+                or hunt_choice and {kind='hunt',slot=hunt_choice.slot,x=hunt_choice.x,y=hunt_choice.y,
+                behind=hunt_choice.behind,core=hunt_choice.core,clear=hunt_choice.clear}
+                or {kind='stairs',x=gx,y=gy,unknown20=state.last_plan_unknown,safety=state.safety_mode}
+            local context=old_sig..':'..state.floor..':'..r(0x1E696)..':'..r(0x1E733)
+                ..':'..state.battles..':'..state.input_epoch
+            local guarded_goal,guarded_path,signal=timed('navigation',state.navigation.plan,x,y,context,goal,path,
+                function(g)
+                    if g.kind=='stairs' then return g.x==gx and g.y==gy end
+                    if g.kind=='heal' then
+                        local hx,hy,key=heal_tile()
+                        return hx==g.x and hy==g.y and key==g.key and heal_tile_needed()~=nil
+                    end
+                    if g.kind=='hunt' then
+                        return r(0x0622+g.slot)==0x00 and r(0x06BA+g.slot)==g.x and r(0x06E2+g.slot)==g.y
+                    end
+                    local ranked=state.loot.ranks[g.index]
+                    return ranked and ranked.score>=(state.loot.min_score or loot_values.min_score) and not ranked.chest.open
+                        and ranked.chest.raw==g.raw and ranked.chest.x==g.x and ranked.chest.y==g.y
+                end,recovery_step_allowed)
+            if signal then
+                local details=string.format('kind=%s;period=%s;attempt=%d;steps=%s;goal=%s:%s',
+                    signal.kind,tostring(signal.period),signal.recoveries,tostring(signal.steps),
+                    goal.kind,tostring(goal.index or 'stairs'))
+                record_event('navigation_'..signal.kind,details)
+                if goal.kind=='hunt' and state.hunt then
+                    state.hunt.off=true;record_event('hunt_paused','navigation_'..signal.kind)
+                end
+                if signal.kind=='exhausted' then
+                    pcall(monitor.mark,'Navigation Schleife')
+                    error('Bewegungsschleife trotz begrenzter Erholung; Bot kontrolliert angehalten.')
+                elseif signal.kind=='recovery' then log('SCHLEIFENSCHUTZ '..details) end
+            end
+            goal,path=guarded_goal,guarded_path
+            if goal.kind=='chest' then
+                loot_choice=state.loot.ranks[goal.index]
+                state.loot.target=goal.index;state.loot.selected=goal.index
+            else
+                loot_choice=nil;state.loot.target=nil;state.loot.selected=nil
+            end
+            local target_label=goal.kind=='chest' and ('Truhe #'..goal.index)
+                or goal.kind=='heal' and 'Heilfeld' or goal.kind=='hunt' and 'Gegner' or 'Treppe'
+            monitor.set_plan({action=target_label..': '..path[1].name,steps=#path,
+                score=loot_choice and loot_choice.score or #path,safety=goal.safety or 2,
+                unknown=goal.unknown20 or false,x=x,y=y,signature=old_sig})
+            local dir=path[1]
+            if CFG.LOG_EVERY_ACTION then
+                log(string.format('Pos=(%d,%d) Ziel=%s(%d,%d) Pfad=%d | %s -> %02X',
+                  x,y,target_label,goal.x,goal.y,#path,dir.name,tile(x+dir.dx,y+dir.dy) or 0))
+            end
+            -- 22.11. Toedlicher Trupp neben dem naechsten Feld: nicht hineinlaufen (ausser bei Jagd,
+            -- die gefaehrliche Trupps ohnehin auslaesst).
+            if CFG.DEADLY_GUARD and goal.kind~='hunt' and state.enemy_danger
+                and (state.deadly_guard or 0)<CFG.DEADLY_GUARD_LIMIT then
+                local nx,ny=x+dir.dx,y+dir.dy
+                local hit,hloss,hx,hy
+                for i=8,39 do
+                    if r(0x0622+i)==0x00 then
+                        local ex,ey=r(0x06BA+i),r(0x06E2+i)
+                        if in_map_region(ex,ey) and md(nx,ny,ex,ey)<=1 then
+                            local loss,_,deadly=state.enemy_danger(i)
+                            state.deadly_slot_blocks=state.deadly_slot_blocks or {}
+                            local nblk=state.deadly_slot_blocks[i] or 0
+                            if deadly and nblk>=CFG.DEADLY_GUARD_PER_GROUP then
+                                if nblk==CFG.DEADLY_GUARD_PER_GROUP then
+                                    state.deadly_slot_blocks[i]=nblk+1
+                                    record_event('deadly_accept',string.format('slot=%d;loss=%.2f;blocks=%d',i,loss or -1,nblk))
+                                    log('TOEDLICHER TRUPP (Slot '..i..') versperrt den Weg: kein Ausweichen mehr, weitergehen/kaempfen.')
+                                end
+                            elseif deadly then hit,hloss,hx,hy=i,loss,ex,ey
+                                state.deadly_slot_blocks[i]=nblk+1;break end
+                        end
+                    end
+                end
+                if hit then
+                    state.deadly_guard=(state.deadly_guard or 0)+1;state.actions=state.actions+1
+                    state.soft_blocked[edgekey(x,y,dir)]=state.framecount+CFG.SOFT_BLOCK_FRAMES
+                    local swung=false
+                    -- 26.11.: nicht schwingen, wenn der Trupp direkt neben Maxim steht - der Schwung traf ihn
+                    -- sonst und loeste genau den Kampf aus (Laeufe 093619/182202).
+                    if CFG.SWING_WAIT and not state.swing_off and md(x,y,hx,hy)>1 then swung=(swing_once()) end
+                    record_event('deadly_avoid',string.format('slot=%d;loss=%.2f;goal=%s;dir=%s;n=%d;swing_moved=%d',
+                        hit,hloss or -1,goal.kind,dir.name,state.deadly_guard,swung and 1 or 0))
+                    if state.deadly_guard==1 or state.deadly_guard==CFG.DEADLY_GUARD_LIMIT then
+                        log('TOEDLICHER TRUPP neben dem Weg (Slot '..hit..'): ausweichen statt angreifen ('
+                            ..state.deadly_guard..'/'..CFG.DEADLY_GUARD_LIMIT..').')
+                    end
+                    if battle() then
+                        record_event('deadly_contact','slot='..hit)
+                        resolve_battle();ensure_not_dead('Kampfende');state.failures=0
+                    end
+                    goto next_decision
+                end
+            end
+            -- 26.11. [Nutzer]: Vom gleichen Spielstand liefen zwei Laeufe Kampf fuer Kampf identisch
+            -- (180510/191845). Vor dem Schritt auf die Treppe 1-10 Frames Zufallspause: der Spielzufall
+            -- laeuft weiter, die naechsten Etagen unterscheiden sich, kostet kaum Zeit.
+            if CFG.STAIR_RANDOM_PAUSE and x+dir.dx==gx and y+dir.dy==gy then
+                local n=math.random(1,CFG.STAIR_RANDOM_PAUSE)
+                record_event('stair_pause','frames='..n)
+                idle(n)
+            end
+            local pre_facing=contact_facing()
+            local result=do_move(dir,gx,gy)
+            state.actions=state.actions+1
+            if goal.kind=='hunt' and state.hunt then
+                state.hunt.moves=state.hunt.moves+1;state.hunt.target_moves=state.hunt.target_moves+1
+                if state.hunt.target_moves>=(goal.core and CFG.HUNT_CORE_MAX_MOVES_TARGET
+                    or goal.clear and CFG.CLEAR_HUNT_MAX_MOVES_TARGET or CFG.HUNT_MAX_MOVES_TARGET) then
+                    state.hunt.given_up=state.hunt.given_up or {}
+                    state.hunt.given_up[goal.slot]=true
+                    record_event('hunt_given_up','slot='..goal.slot)
+                end
+            end
+            if result=='battle' then
+                -- Erstschlag-Messung: Blickrichtungen VOR dem Kontakt, Zugrichtung, Zielart.
+                record_event('contact_facing',string.format('goal=%s;dir=%s;behind=%s%s',
+                    goal.kind,dir.name,tostring(goal.behind or false),pre_facing))
+                remember_encounter()
+                resolve_battle();ensure_not_dead('Kampfende');state.failures=0
+            elseif result=='paused' then
+                state.last_move_attempt=nil
+                clear_soft_blocks()
+                record_event('move_paused','field_not_ready')
+                idle(1)
+            elseif result=='moved' then
+                if loot_choice then state.loot.moves=state.loot.moves+1 end
+                state.failures=0
+                state.no_path_recoveries=0
+                state.last_move_from={x=x,y=y}
+                local nx,ny=pos()
+                record_event('move',dir.name)
+                if state.tempo_track then pcall(state.tempo_track) end
+                local nv=nav_state();nv.total=nv.total+1
+                local gk=goal and goal.kind or 'other'
+                nv.steps[gk]=(nv.steps[gk] or 0)+1
+                state.last_move_attempt=nil
+                if md(nx,ny,x,y)>4 or signature()~=old_sig then
+                    log('Moeglicher Stockwerkswechsel '..x..','..y..' -> '..nx..','..ny)
+                    -- Koordinatensprung kann Raumwechsel oder Treppe sein.
+                    idle(55)
+                end
+            else
+                state.last_move_attempt=nil
+                state.failures=state.failures+1
+                if result=='blocked' then
+                    local ek=edgekey(x,y,dir)
+                    local n=(state.edgefails[ek] or 0)+1
+                    state.edgefails[ek]=n
+                    -- Eine Wand nicht ewig probieren; bei einer moeglichen Tuer
+                    -- laenger testen, bevor man den Weg endgueltig ausschliesst.
+                    local v=tile(x+dir.dx,y+dir.dy)
+                    local maxfailed=(basetile(v)==0x20 or is_door_connector(x,y) or is_door_connector(x+dir.dx,y+dir.dy)) and 2 or 1
+                    local structural=(basetile(v)==0x10 or basetile(v)==0x20 or basetile(v)==0x30)
+                    -- Kantenwaende: 10/20/30 sind Boden; eine Blockade ist meist eine Figur.
+                    -- Erst nach 3 Fehlschlaegen auf derselben Kante dauerhaft sperren.
+                    if CFG.EDGE_WALLS then structural=n>=3;maxfailed=3 end
+                    if not structural then
+                        state.soft_blocked[ek]=state.framecount+CFG.SOFT_BLOCK_FRAMES
+                        record_event('temporary_edge_blocked',x..':'..y..':'..dir.name)
+                        log('Bodenkante nur voruebergehend gesperrt: '..x..','..y..' '..dir.name)
+                    elseif n>=maxfailed then
+                        state.blocked[ek]=true
+                        log(string.format('Kante gesperrt nach %d Pruefung(en): %d,%d %s (Wert %02X)',
+                            n,x,y,dir.name,v or 0))
+                    else
+                        log(string.format('Kante noch nicht gesperrt: %d,%d %s (%d/%d)',
+                            x,y,dir.name,n,maxfailed))
+                    end
+                end
+                if state.failures>=CFG.MAX_NO_PROGRESS then
+                    error('Zu viele Aktionen ohne Fortschritt; Bot angehalten.')
+                end
+            end
+        end
+    end
+    ::next_decision::
+end
+if state.goal_complete or state.floor>=CFG.TARGET_FLOOR and not CFG.LOOT_TARGET_FLOOR then
+    local dungeon_floor=state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1 or nil
+    log('ZIEL ERREICHT: '..(dungeon_floor and 'Dungeon-Etage '..dungeon_floor or 'beobachtete Etage '..state.floor)
+        ..(state.goal_complete and ' nach Truhenauswahl.' or ' bei Ankunft.'))
+    record_event('success','observed_floor='..state.floor..';dungeon_floor='..tostring(dungeon_floor)
+        ..';loot_target_floor='..tostring(CFG.LOOT_TARGET_FLOOR))
+else
+    log('SICHERHEITSSTOPP: Aktionen='..state.actions..' Etage='..state.floor..'.')
+    record_event('stop_limit','actions='..state.actions)
+end
+end
+local ok,err=xpcall(run,debug.traceback)
+if not ok then
+    pcall(record_event,'stop_error',tostring(err))
+    log(tostring(err))
+end
+cleanup(ok and 'Bot beendet' or tostring(err))
+-- 18.11. Episodenbetrieb: Fenster schliessen, die naechste Episode oeffnet ein neues.
+if EPISODE and monitor and monitor.form then pcall(forms.destroy,monitor.form);monitor.form=nil;monitor.closed=true end
+-- 17.11.: BizHawk schliesst Skriptfenster beim Skriptende. Ergebnis sichtbar lassen, bis das
+-- Monitorfenster geschlossen oder das Skript gestoppt wird. Keine Spieleingaben.
+if CFG.KEEP_RESULT_WINDOW and monitor and monitor.form and not monitor.closed and state.final then
+    log('Ergebnisfenster bleibt offen. Zum Beenden Monitorfenster schliessen oder Skript stoppen.')
+    local label=string.format('ENDE: Etage %s - %s',tostring(state.final.floor or '?'),state.final.reason)
+    while not monitor.closed do
+        pcall(joypad.set,{},1)
+        if gui and gui.text then pcall(gui.text,10,40,label) end
+        emu.frameadvance()
+    end
+end
+if not ok then error(err) end
