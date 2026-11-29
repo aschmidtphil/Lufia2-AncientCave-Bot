@@ -30,6 +30,8 @@ local function cursed_ids(c,set)
     return t
 end
 M.cursed_ids=cursed_ids
+-- 29.11. Todesschwert 0x045, Todesrute 0x07D, Hackebeil 0x092 (DE-ROM-Namen, ROM-Fluchbit gesetzt).
+M.KEEP_CURSED_DEFAULT={[0x045]=true,[0x07D]=true,[0x092]=true}
 -- 13.11. Permanente Stat-Items (IDs aus der ROM; Wirkung laut Itemtexten, DE nicht gemessen).
 -- Strategie (Nutzerwunsch): immer dieselbe Figur. Koerper/KP -> Dekar(5), Geist/MP -> Artea(3),
 -- danach Ersatz in dieser Reihenfolge. Charakter-IDs wie im Monitor.
@@ -175,9 +177,12 @@ function M.plan(o,options)
     end
     if cfg.mode=='curse' then
         local set=cfg.cursed or M.CURSED_DEFAULT
+        -- 29.11. [Nutzer + Community]: Todeswaffen wirken nur verflucht; wer eine traegt, bekommt keinen
+        -- Fluchheiler (er hebt den Fluch aller Teile der Figur auf).
+        local keep=cfg.keep_cursed or M.KEEP_CURSED_DEFAULT
         for i,c in ipairs(o.party) do
             if not c.valid then p.reason='invalid_party';p.targets={};return p end
-            if not down(c) and #cursed_ids(c,set)>0 then
+            if not down(c) and #cursed_ids(c,set)>0 and #cursed_ids(c,keep)==0 then
                 p.targets[#p.targets+1]={index=i-1,id=c.id,name=c.name,hp=c.hp,max_hp=c.max_hp}
             end
         end

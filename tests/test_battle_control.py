@@ -62,11 +62,12 @@ class BattleControlTests(unittest.TestCase):
         p = PTRS[self.member]
         return [x for x in self.b[p+0x96:p+0xBA] if x != 0xFF]
 
-    def make(self, danger=None, spells=None, fast=None, **opts):
+    def make(self, danger=None, spells=None, fast=None, extra=None, **opts):
         ctx = {'read8': lambda a: self.b[a], 'battle': lambda: self.in_battle,
                'frame': self.frame, 'emit': lambda k, d: self.events.append((k, d)),
                'ip_of': lambda ident: self.lua.table_from(self.ip[ident]) if ident in self.ip else None,
                'ip_value': lambda ip: {'attack_all': 45, 'attack_single': 20}.get(ip['class'], 0)}
+        ctx.update(extra or {})
         if danger is not None:
             ctx['battle_danger'] = lambda ids: danger
         if fast is not None:
@@ -432,6 +433,52 @@ class BattleControlTests(unittest.TestCase):
         self.assertEqual(self.ctl.turn(), 'acted', self.events)
         self.assertTrue(any(k == 'battle_plan' and 'allout=1' in d for k, d in self.events), self.events)
         self.assertTrue(any(k == 'battle_action' and 'Aquata' in d for k, d in self.events))
+
+    def test_all_out_prefers_spell_the_enemies_are_weak_against(self):
+        # 29.11.: Aquahydra (151) schwach gegen Eis, resistent gegen Wasser -> Sturm (Eis, 4 MP)
+        # schlaegt Aquata (Wasser, 7 MP): 4*2 = 8 gegen 7*0.5 = 3.5.
+        spells = dict(self.SPELLS)
+        spells[0x09] = dict(name='Sturm', mp=4, attack=True, all=True, target=0x5B)
+        self.set_spells(3, [0x1A, 0x07, 0x09])
+        self.set_enemies([151, 151])
+        factor = {'Ice': 2.0, 'Water': 0.5}
+        self.make(danger=(0.54, 0), spells=spells,
+                  extra={'element_factor': lambda sp, el: factor.get(el, 1.0)})
+        put16(self.b, PTRS[3]+0x13, 15)
+        self.to_artea()
+        self.ctl.turn()  # Simulator kennt Sturm nicht als Ziel-alle-Zauber; hier zaehlt die Wahl
+        self.assertTrue(any(k == 'battle_plan' and 'what=Sturm' in d and 'elem=2.0' in d
+                            for k, d in self.events), self.events)
+
+    def test_deadly_weapon_against_only_immune_enemies_casts_or_blocks(self):
+        # 29.11. Nutzer: Todesrute (0x07D, ANG 0) gegen nur Sofort-Tod-immune Skelettor (113).
+        self.set_spells(3, [0x1A, 0x06, 0x07])
+        put16(self.b, PTRS[3]+0x66, 0x07D)
+        self.set_enemies([113, 113])
+        self.make(danger=(0.05, 0), spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 113})
+        put16(self.b, PTRS[3]+0x13, 15)
+        self.to_artea()
+        self.assertEqual(self.ctl.turn(), 'acted', self.events)
+        self.assertTrue(any(k == 'battle_plan' and 'deadly_vs_immune' in d and 'Aquata' in d
+                            for k, d in self.events), self.events)
+
+    def test_deadly_weapon_without_mp_blocks_against_immune(self):
+        self.set_spells(3, [0x1A, 0x06, 0x07])
+        put16(self.b, PTRS[3]+0x66, 0x07D)
+        self.set_enemies([113])
+        self.make(danger=(0.05, 0), spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 113})
+        put16(self.b, PTRS[3]+0x13, 3)
+        self.to_artea()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'kind=block' in d and 'deadly_vs_immune' in d
+                            for k, d in self.events), self.events)
+        # Gemischter Trupp (ein nicht immuner Gegner): normaler Angriff.
+        self.events.clear()
+        self.member, self.screen = 3, 'wheel'
+        self.set_enemies([113, 18])
+        self.make(danger=(0.05, 0), spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 113})
+        self.to_artea()
+        self.assertEqual(self.ctl.turn(), 'attack')
 
     def test_fast_group_gets_all_out_even_when_not_deadly(self):
         # 29.11. Nutzer: Meuchler (1,8 Felder je Bewegung) galten nicht als toedlich -> Etage 37 verloren.

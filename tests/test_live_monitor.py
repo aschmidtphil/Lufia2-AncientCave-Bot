@@ -177,6 +177,11 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(any(n == 'refresh' for n, _ in calls))
         self.assertFalse(any('Dashboard-Fehler' in str(x) for x in monitor.notes.values()))
         self.assertTrue(any('Bestwert bisher: noch keiner' in t for t in texts))
+        # 29.11.: Go-Modus-Feld mit Checkliste; keine Pause-/Snapshot-Knoepfe mehr.
+        self.assertTrue(any('Go-Modus' in t for t in texts), texts)
+        self.assertTrue(any(t.startswith('Checkliste ') for t in texts), texts)
+        self.assertTrue(any('Todeswaffen:' in t and 'Fluchheiler:' in t for t in texts), texts)
+        self.assertFalse(any(n == 'button' for n, _ in calls))
         # 17.11.: Bestwert im Kopf und Ergebnisbanner nach Laufende.
         calls.clear()
         state.best_floor = 15

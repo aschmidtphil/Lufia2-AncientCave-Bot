@@ -11,6 +11,20 @@ local function has_healer(o)
     end
     return false
 end
+local function owned(o,id)
+    if ((o.inventory or {})[id] or 0)>0 then return true end
+    for _,p in ipairs(o.party or {}) do
+        for _,e in ipairs(p.equipment or {}) do if e.id==id then return true end end
+    end
+    return false
+end
+-- 29.11. Prioritaetsitem? priority_once-Items nur, solange sie noch nicht im Besitz sind.
+local function priority_item(o,c,v)
+    if c.kind=='spell' or not (v.priority_items and v.priority_items[c.id]) then return nil end
+    if v.priority_once and v.priority_once[c.id] and owned(o,c.id) then return nil end
+    return v.priority_items[c.id]
+end
+M.priority_item=priority_item
 function M.value(o,c,v)
     local value
     if c.kind=='spell' then
@@ -19,7 +33,8 @@ function M.value(o,c,v)
     else
         local auto=v.equipment_value and v.equipment_value(o,c.id)
         value=v.items[c.id] or auto or v.categories and v.categories[c.category] or v.unknown_item
-        if v.priority_items and v.priority_items[c.id] then value=math.max(value,v.priority_items[c.id]) end
+        local pv=priority_item(o,c,v)
+        if pv then value=math.max(value,pv) end
         if c.id==2 and (o.inventory[2] or 0)<=3 then value=value+20 end
         local injured,fallen=false,false
         for _,p in ipairs(o.party) do
@@ -39,6 +54,7 @@ end
 function M.wanted_late(o,c,v)
     if c.blue or c.kind=='spell' then return true end
     if v.late_items and v.late_items[c.id] then return true end
+    if priority_item(o,c,v) then return true end
     -- 27.11. [Nutzer]: Futter fuer das Kapselmonster (bringt laut ROM-Regel noch Balken).
     if c.kind~='spell' and v.capsule_food and v.capsule_food(o,c.id) then return true end
     local ev=v.equipment_value and v.equipment_value(o,c.id)
@@ -59,6 +75,17 @@ function M.checklist(o,v)
     if not c then return false,{} end
     local st,all={},true
     for name,id in pairs(c.items or {}) do st[name]=owns_item(o,id);all=all and st[name] end
+    for name,g in pairs(c.at_least or {}) do
+        local n=0
+        for _,id in ipairs(g.items or {}) do if owns_item(o,id) then n=n+1 end end
+        for _,id in ipairs(g.spells or {}) do if has_spell(o,id) then n=n+1 end end
+        st[name]=n>=(g.n or 1);all=all and st[name]
+    end
+    for name,ids in pairs(c.any_item or {}) do
+        local ok=false
+        for _,id in ipairs(ids) do ok=ok or owns_item(o,id) end
+        st[name]=ok;all=all and ok
+    end
     for name,ids in pairs(c.any_spell or {}) do
         local ok=false
         for _,id in ipairs(ids) do ok=ok or has_spell(o,id) end
@@ -193,6 +220,10 @@ function M.choose(o,analysis,memory,v)
         if healthy and route and memory.target==c.index and route.enemies_on_to then contacts=route.enemies_on_to end
         local priority=c.kind=='spell' and v.priority_spells and v.priority_spells[c.id]
             and not has_spell(o,c.id)
+        -- 29.11. [Nutzer]: "immer einsammeln" - Prioritaetsitems ab priority_item_min (Todeswaffen,
+        -- Fluchheiler, Finisher) mit Prioritaets-Umweg/-Bonus; Kontakt erlaubt wie bei blauen Truhen.
+        local pi=priority_item(o,c,v)
+        local prio_item=pi~=nil and pi>=(v.priority_item_min or math.huge)
         -- 24.11. [Nutzer]: in einer Notlage (gefallen oder unter den Gesundheitsgrenzen) sind alle Heilitems
         -- Nachschub: Kraft-Traenke 2-4, Heiltrank 8, Heilsirup 9; MP-Items 5-7, wenn jemand einen Heilzauber
         -- kennt. Vorher zaehlten nur 2-4 (und 8 nur mit Gefallenen) - Lauf 210046 liess so Heilsirup liegen.
@@ -219,15 +250,19 @@ function M.choose(o,analysis,memory,v)
         if not c.valid then why='invalid'
         elseif c.open then why='open'
         elseif memory.failed[c.index] then why='failed'
+        -- 29.11. [Nutzer + Community]: Etage 1..skip_until_floor nur blaue Truhen, fehlende
+        -- Prioritaetszauber/-items und Notfall-Nachschub.
+        elseif v.skip_until_floor and dungeon_floor<=v.skip_until_floor
+            and not (c.blue or priority or recovery or priority_item(o,c,v)) then why='early_skip'
         elseif not route or not route.path then why='no_route'
         elseif not (healthy or safe_recovery) then why='health'
-        elseif not route.detour or route.detour>(priority and v.priority_spell_detour or setting('max_detour')) then why='detour'
-        elseif contacts>setting('max_enemy_tiles') then why='enemies_on_route'
+        elseif not route.detour or route.detour>((priority or prio_item) and v.priority_spell_detour or setting('max_detour')) then why='detour'
+        elseif contacts>setting('max_enemy_tiles') and not (prio_item and healthy) then why='enemies_on_route'
         elseif route.near>setting('max_near_tiles') then why='near_tiles'
         elseif (route.enemies_near or 0)>setting('max_near_enemies') then why='near_enemies'
         -- 25.11. [Nutzer]: in der Fruehphase (Raeummodus bis Etage 20) gilt die 70-%-Kampfregel nicht;
         -- Figuren stehen dort durch die Etagenschwelle der Heilzauber bewusst bei 50-70 %.
-        elseif contacts>0 and not early and not (c.blue and healthy) and not safe_recovery
+        elseif contacts>0 and not early and not ((c.blue or prio_item) and healthy) and not safe_recovery
             and not (hp/mx>=v.combat_party_fraction and lowest>=v.combat_member_fraction) then why='combat_health'
         elseif not (c.blue or c.kind~='spell' or not has_spell(o,c.id)) then why='known_spell'
         elseif v.late_items and not early and not M.wanted_late(o,c,v) then why='not_wanted'
@@ -235,7 +270,7 @@ function M.choose(o,analysis,memory,v)
         why_by[c.index]=why
         if not why then
             local value=M.value(o,c,v)
-            local score=value+setting('collection_bonus')+early_bonus+(priority and v.priority_spell_bonus or 0)-setting('detour_cost')*route.detour
+            local score=value+setting('collection_bonus')+early_bonus+((priority or prio_item) and v.priority_spell_bonus or 0)-setting('detour_cost')*route.detour
                 -setting('enemy_cost')*contacts-setting('near_cost')*route.near
             local choice={chest=c,route=route,value=value,score=score}
             -- 15.11.: min_value/min_score ueber setting(), damit der Raeummodus (early) sie lockern kann.

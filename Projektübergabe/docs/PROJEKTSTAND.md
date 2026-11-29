@@ -8,6 +8,67 @@
 
 > **Übergabehinweis:** Die Abschnitte 1–12 unten bewahren den Forschungsstand vom 07.11.2026 als historische Quelle. Bei Aussagen wie „aktuell“, „noch nicht programmiert“ oder „nächster Schritt“ dort gilt **der damalige Stand**. Der heutige technische Abgleich und die weitere Planung stehen in [RL_ARCHITEKTUR.md](RL_ARCHITEKTUR.md) und den verlinkten neueren Befunden. Frühere funktionierende Versionen als Referenz erhalten; Messung, US-Decomp-Hypothese und Strategieentwurf trennen.
 
+## Änderung vom 29.11.2026 (Nachtrag 66: nur Klötze jagen, Erstschlag-Testraum)
+
+- **[Nutzer]** Jagd nur noch auf Klötze (und Hydra-Farmziele): `HUNT_UNTIL_FLOOR=0`, `CLEAR_UNTIL_FLOOR=false`, `LEVEL_TARGETS=false` (alte Werte im Kommentar). Truhen ab Etage 5 normal (`CHEST_SKIP_UNTIL_FLOOR=4` unverändert). Gilt ab Episode 6 von Lauf 175120.
+- **Testraum** `Lua Skripte/lufia_erstschlag_testraum.lua`, Start `Erstschlag_Testraum_starten.bat [Versuche je Stand]` (Standard 120). Kopiert Etage60/50/40-Stände nach `Lufia_RAM_Lab/testraum/states`, lädt, 0–4 Schläge B zum Durchmischen, Bot jagt mit Strategie `direkt|hinten|schlagen|hinten_schlagen` (UCB1 auf Punkte +5/−1/−10, −0,05 je Schritt). Bei Kampfbeginn: `7E:11E7`, `7F:F8A1`, Muster, Arten → CSV + `_bilanz.txt`, dann neu laden. Schlag-Strategien drehen vorher mit R+Richtung (Messung `testraum_turn`: Blick, Schritt ja/nein, Gegner gezogen ja/nein).
+- Bot-Haken nur mit `LUFIA_TESTRAUM` aktiv (keine Truhen, Heilung, Ausrüstung, Speicherstände; nie zur Treppe; kein Ziel → Schlag auf der Stelle, nach 25 neu laden). Tests: 453 OK.
+
+## Änderung vom 29.11.2026 (Nachtrag 65: Erstschlag-Mechanik aus dem US-Decomp)
+
+- **[US-Decomp]** `field_actor_contact.c`: Kontaktklasse `7F:F8A1` = Spielertabelle[(Spielerblick − Richtung zum Gegner) & 6] + Gegnertabelle[(Richtung − Gegnerblick + 4) & 6]. Spieler: zugewandt 127, seitlich 63, Rücken 0. Gegner: abgewandt 0, seitlich −64, zugewandt −128. Nur wenn Figurenbyte `7E:1291+Slot` Bit 0x10 gesetzt ist, sonst FF (normal) – vermutlich das „Surprise ja/nein“ der Community-Tabelle.
+- **[US-Decomp]** `battle_setup_internal.c`: 7F → sicherer Erstschlag, 3F → 50 %, BF → 50 % Überraschung, 80 → sichere Überraschung, alles andere normal. Ergebnis in `7E:11E7` (1/2/3). Nur bei Quelle `7F:F8A3`=0 (Figurenkontakt).
+- **[DE]** Beide Tabellen bytegleich im DE-ROM bei 83:B9F8 (US 83:B9F6). `battle_start` protokolliert jetzt `contact=`, `opening=`, `src=` (DE-Beleg steht aus).
+- Folgerung: Sicherer Erstschlag nur, wenn wir den Gegner anblicken UND er von uns wegblickt. Seitlich oder wir seitlich: 50 %. Läuft uns ein Gegner von hinten an: sichere Überraschung.
+- Lauf 175120: E1 Etage 44 (143 Kämpfe), E2 ab Speicherstand 60 → 63, E3 Etage 60 (127 Kämpfe), E4 ab 60 nach 2 Kämpfen tot (Flucht vor Art 157 dreimal gescheitert). Etage 1–10: 51–65 Kämpfe je Lauf.
+
+## Änderung vom 29.11.2026 (Nachtrag 64: erste DE-Belege, Live-Monitor, Messmodus Zielwahl)
+
+- **DE bestätigt (Lauf 175127):** Formation in zwei RAM-geprüften Tauschen (0/5/2/3 → 5/2/0/3); **Todesrute an Artea** über den Waffenplatz (Etage 22, `accessory_equipped id=3;slot=1;082>07D`). Kämpfe bis Etage 20: 88 (vorher ~100), davon 65 auf Etage 1–10.
+- **Live-Monitor:** Knöpfe „Bot Pause / Weiter“ (Absturzgefahr) und „Kampf-Snapshot“ entfernt (auch in der klassischen Ansicht kein Pause-Knopf mehr). Neues Go-Modus-Feld: Checkliste 6 Punkte, Todeswaffen + Fluchheiler (violett), Finisher/Abaddon/Furie (gold). Waffe in den Figurenkarten und Truhen mit Todeswaffe/Fluchheiler/Go-Teil farbig mit „!!“. DE-Namen aus der ROM.
+- **Messmodus Zielwahl** (`MEASURE_TARGETS`): jeder Standardangriff protokolliert Zielmarken `7E:1BCB+4k` / `1BB3+4k`, Gegnerplätze mit Art und KP; jeder 3. gegen ≥2 Gegner mit einmal Rechts (`target_probe`). Gruppenheilung protokolliert die Gruppenmarken vor R (`party_target_probe`). Ziel: Zielcursor ↔ Gegner/Figur belegen → gezielte Todeswaffen-Ziele und Wiederbeleben im Kampf.
+- Heilzauber-Weg: „Hauptmenü fehlt, Cursor 00 / Raster 0x0“ → erneuter Versuch statt Stopp (Lauf 155310 Etage 46).
+- Tests: 450 OK.
+
+## Änderung vom 29.11.2026 (Nachtrag 63: Formation, Todeswaffe anlegen, Versuch „weniger kämpfen“, Etagen-Tafeln, Kampfwahl)
+
+- **Formation** (`lufia_formation.lua`, `AUTO_FORMATION`) [Nutzer, DE-Menü diktiert]: X → Gruppe (Hauptmenü 1:1) → 2×2-Auswahl, A/Ziel/A tauscht. Ziel Dekar, Guy (vorne), Maxim, Artea (hinten). Jeder Tausch am RAM `7E:0A7B`/`0A80` geprüft; Fehler → B, Modul für den Lauf aus (kein Stopp). **Im Spiel noch ungetestet** (Rastergeometrie der Gruppen-Auswahl nur aus der Beschreibung).
+- **Todeswaffe anlegen:** Todesrute/Hackebeil → Arteas Waffenplatz über den Ring/Stein-Weg (Rüstung → Figur → „Rüstung“ → Platz 1 → Item), `item_data.WEAPON_WEARER`. Nicht über eine verfluchte Waffe, nicht doppelt. Todesschwert wird bewusst nicht angelegt.
+- **Versuch „weniger kämpfen“:** `CLEAR_UNTIL_FLOOR` 20→10, `HUNT_UNTIL_FLOOR` 25→10; darunter jagen nur, wenn die niedrigste Stufe unter `LEVEL_TARGETS` liegt (Tafeln: 10@20, 18@40, 22@43, 29@99; linear), Ereignis `level_behind`. Ausgangswert: 113–172 Kämpfe je Lauf, ~100 bis Etage 20 (Läufe 132756/135838/150306/155310).
+- **Etagen-Tafeln** → `AVOID_SPECIES` (Todesrufer 187, Glanzdrachen 162, Golddrachen 163 = wie tödlich) und `CAREFUL_SPECIES` (15 Arten = wie gefährlich).
+- **Kampf:** Angriffszauber auf alle nach Elementschwäche gewichtet (Referenz-Schwächen im Datenmodul, `SPELL_ELEMENT`); Figur mit Todeswaffe gegen nur Sofort-Tod-immune Gegner → Angriffszauber auf alle, sonst Blocken. **Offen:** gezielte Zielwahl (Todeswaffe auf anderen Gegner) – Zielcursor ↔ Gegner noch nicht gemessen.
+- **Korrektur:** Gegner-Blickrichtung ist bekannt (`7E:0692+Platz`, DE 14.11.), Jagd von hinten (`HUNT_FROM_BEHIND`) existiert.
+- Tests: 450 OK.
+
+## Änderung vom 29.11.2026 (Nachtrag 62: Gegner-Vorhersage, STR/BEW-Gewichte, Hydrastein, Hydras jagen)
+
+- **Vorhersage im ersten Wegschritt** (`PREDICT_RELATIVE_ENEMIES`): 0x1E Uhrzeigersinn, 0x0D entgegengesetzt [DE gemessen]; 0x14 Büffel (gleiche Spalte) / 0x15 Eisengolem, Glotzer (gleiche Zeile) stürmen 2 Felder [Community/US]. Bisheriges Feld und vorhergesagtes Feld zählen beide (Gegner bewegen sich oft nicht). Unbewegliche (0x0E, Gigatruhe) unverändert behandelt [Nutzer: evtl. nach Aktivierung beweglich; Tabelle: „Immobile though“].
+- **Kerne:** keine Änderung [Nutzer: Fliehen betrifft den Kampf, nicht die Karte].
+- **Gewichte** [Nutzer]: Stärke/Angriff und Beweglichkeit 1.0, Verteidigung 0.5 (vorher VER 1.0, BEW 0.5).
+- **Hydrastein 0x174 → Artea** (`item_data.PREFERRED_WEARER`), wenn Artea in der Gruppe ist.
+- **Hydras farmen** (`HUNT_DROP_TARGETS`): Aquahydra 151 (Etage 53–55) und Powerhydra 152 (58–60) wie Kerne jagen, solange kein Hydrastein da ist (Drop 7,5 % [ref]); tödliche Trupps weiter ausgenommen.
+- Tests: 441 OK.
+- **Nachtrag [Nutzer, gleicher Tag]:** Todesschwert nur noch 400, Checkliste `todeswaffe` = Todesrute/Hackebeil. Hydra-Farmen auch bei tödlich markiertem Trupp, wenn eine Todeswaffe angelegt ist oder ein handlungsfähiger Kenner von Sturm/Tornado/Frostfee (≥8 MP) lebt (`farm_ready`); dann auch im Kampf keine Flucht (`flee_skipped reason=farm`). Ohne Werkzeug wie bisher.
+
+## Änderung vom 29.11.2026 (Nachtrag 61: Go-Mode-Checkliste, Prioritätswerte, Gegnerzuordnung, Bewegungsmuster)
+
+- **Zaubernamen DE-ROM** (Tabelle ab Datei `0x19FAAB`, gleiche Reihenfolge wie US): u. a. 0x12 Sog (Absorb), 0x14 Furie (Trick, +ANG), 0x1D Helfer (Rally), 0x1F Noddaba (Fry), 0x20 Abaddon (Zap).
+- **Checkliste** zusätzlich: `todeswaffe` (eine von drei) und `finisher` (mind. 2 aus Ahnenschwert, Echsenex, Mythenklinge, Gadesklinge, Zenitschwert, Krebsstein, Hydrastein, Gorgonstein, Zauber Abaddon). Kapsel Klasse 4 bleibt vorerst drin.
+- **Werte [Nutzer]:** Todeswaffen und Fluchheiler 1000, Finisher 400 (je einmal), Abaddon 400, Furie 150. Ab `priority_item_min`=400: Prioritäts-Umweg (160), Prioritätsbonus, Gegnerkontakt erlaubt wie bei blauen Truhen (nur bei gesunder Gruppe).
+- **Gegner EN↔DE [DE-ROM]:** Gegnertabelle Datei `0x1A077F`ff., Reihenfolge = Art-ID (Kobold 18, Motte 76, Skelettor 113, Lavaklotz 167, Ninja 178, Meuchler 179 bestätigt). Datensatz: Name 13 Zeichen, +17 KP, +19 MP, +21 ANG, +23 VER, +25 BEW/2, +26 INT/2, +27 MUT/2, +28 MGR/2, +29 EP, +31 Gold. Referenzseite: 155/161 in allen 9 Werten eindeutig, 6 mit ≥7 Werten, keine Doppelten.
+- **Bewegungsmuster [DE gemessen]:** `7E:070A+Platz` = Musterkennzahl der Referenzseite (3886/3886 Feldgegner = Muster eines Gruppenmitglieds). Lauf-Gegenprobe aus Ereignisprotokollen: 0x1E (Skorpion, Waldpilz …) zieht **immer im Uhrzeigersinn** zu unserer Laufrichtung (6718/6718), 0x0D (Troll, Drachoras, Cokatoris) **immer entgegengesetzt** (997/997), 0x0E (Gigatruhe, Geisterschiff) bewegt sich nie (3000 Schritte), 0x13/0x17 nur auf uns zu, 0x0C (Ninja, Meuchler) springt 2 Felder auf uns zu, 0x1B (alle Kerne, Echse) überwiegend weg.
+- Neu: `Lua Skripte/lufia_enemy_patterns.lua` (33 Muster, 161 Arten mit `death_immune`/`fast`), Monitor liefert `pattern` je Feldgegner. Noch **keine** Verhaltensänderung des Bots. Generator: `local_audit/externe_quellen_generator/`.
+- Tests: 436 OK.
+
+## Änderung vom 29.11.2026 (Nachtrag 60: Community-Quellen, L nach dem Sieg, Todeswaffen, Etage 1–4 ohne Truhen)
+
+- **Quellen:** `Projektübergabe/docs/EXTERNE_QUELLEN.md` (ref.ancientcave.net, Google-Tabelle „Ancient Cave Guide“, Video-Notizen des Nutzers). Beleg-Klasse [Community/US].
+- **Ergebnisse halten mit L** statt A (`RESULTS_HOLD_BUTTON='L'`, [Nutzer: klappt auch in DE]); sonst unverändert (min. 90 Frames, Karte plausibel, 20 stabile Frames). Vorher-Lauf 132754/135838/150306: keine Abbrüche durch Kartenmüll, Haltedauer Median ~200 Frames.
+- **Todeswaffen** [DE-ROM-Namen, ROM-Fluchbit, Träger aus ROM]: Todesschwert 0x045 (Maxim), Todesrute 0x07D und Hackebeil 0x092 (Selan/Artea/Tia). Priorität 240, solange keine im Besitz (`priority_once`), auch nach der Frühphase gewollt; Checkliste `todeswaffe` (eine beliebige). Nie verfüttert. Fluchheiler übergeht Figuren, die eine Todeswaffe tragen (`KEEP_CURSED_DEFAULT`).
+  **Offen:** Anlegen. „Optimal“ legt sie nicht an (ANG 0/20); ein gezielter Waffen-Anlegeschritt fehlt noch.
+- **Etage 1–4 keine gewöhnlichen Truhen** (`CHEST_SKIP_UNTIL_FLOOR=4`; Grund `early_skip`): blaue Truhen, fehlende Prioritätszauber/-items und Notfall-Nachschub weiter.
+- Tests: 433 OK (neu: Etage-1–4-Sperre, Todeswaffen-Priorität, Fluchheiler schont Todeswaffenträger). Sicherung: `local_audit/stand_vor_L_todeswaffen_20261129/`.
+
 ## Änderung vom 29.11.2026 (Nachtrag 59: „Kein Weg zur Treppe“ auf Etage 1 – Untersuchung und Rückfall)
 
 **DE-Befund (Lauf 29.11. 12:36, Episode 3):** Start bei (8,20) direkt neben der Treppe (8,21) (Layout `0815-0815`: Treppe = Startfeld im Kopf; 38 von 829 Etagen so). Nach 2 Truhen und 4 Kämpfen meldete die Wegsuche ab (7,44) keinen Weg mehr (3× `no_path_settle`, dann Stopp). Keine blockierten Schritte, keine gesperrten Kampfkanten im Protokoll.

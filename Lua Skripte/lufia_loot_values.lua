@@ -14,7 +14,9 @@ return {
     -- Kein Traeger in der Party / keine Verbesserung / weiteres Exemplar -> duplicate.
     -- Die Kategorien oben gelten nur, falls die ROM-Daten fehlen.
     equipment_valuation={enabled=true,base=5,cap=120,softness=80,min_gain=1,duplicate=2,
-        stat_weights={atp=1.0,str=1.0,dfp=1.0,agl=0.5,int=0.5,gut=0.25,mgr=0.5,caster_int=1.0},
+        -- 29.11. [Nutzer + Speedrun-Praxis]: Staerke und Beweglichkeit am wichtigsten, Ruestung/VER weniger
+        -- (vorher atp/str/dfp=1.0, agl=0.5).
+        stat_weights={atp=1.0,str=1.0,dfp=0.5,agl=1.0,int=0.5,gut=0.25,mgr=0.5,caster_int=1.0},
         -- Zorn-Attacken: Wert je Klasse (vor Kostenfaktor). ip_weight=0 schaltet IP ab.
         ip_weight=1.0,
         ip_class_values={hp_half=90,heal_party_full=80,revive=60,heal_party=55,hp_quarter=55,
@@ -26,7 +28,8 @@ return {
         overrides={[0x054]={first=100,duplicate=2}}, -- Dekarschwert (Nutzerwunsch)
     },
     injured_heal_bonus=60,fallen_revive_bonus=100,
-    spells={[0x19]=90,[0x1A]=110,[0x1B]=125,[0x1D]=160,[0x1E]=140},
+    -- 29.11.: Abaddon (0x20, Finisher) und Furie (0x14, +ANG) fuer den Endgegner.
+    spells={[0x19]=90,[0x1A]=110,[0x1B]=125,[0x1D]=160,[0x1E]=140,[0x20]=400,[0x14]=150},
     -- Missing field recovery spells remain goals even during late descent.
     priority_spells={[0x19]=3,[0x1A]=8,[0x1D]=10,[0x1E]=30}, -- MP costs, US records
     priority_spell_bonus=220,priority_spell_detour=160,
@@ -53,7 +56,21 @@ return {
     late_items={[3]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true,[9]=true,[0x35]=true,[0x2D]=true},
     -- 29.11. [Nutzer]: "Gotteshand" (ID 0x2D, DE-ROM-Name; ROM-Wert 1) hohe Prioritaet - sonst taucht sie
     -- zwischen Etage 20 und 40 immer wieder auf und blockiert einen Truhenplatz.
-    priority_items={[0x2D]=250},
+    -- 29.11. [Nutzer + Community-Video/ref.ancientcave.net]: Todeswaffen (verflucht, ca. 80 % Sofort-Tod je
+    -- Treffer) - Todesschwert 0x045 (Maxim), Todesrute 0x07D / Hackebeil 0x092 (Selan/Artea/Tia). DE-ROM-Namen.
+    -- priority_once: nur solange das Teil noch nicht im Besitz ist (Beutel oder angelegt).
+    -- 29.11. [Nutzer]: Todeswaffen und Fluchheiler (0x2C) "extrem hoher Wert" - immer einsammeln.
+    -- Finisher fuer den Endgegner (Blatt "GM" der Community-Tabelle; DE-ROM-Namen): Ahnenschwert 0x066,
+    -- Echsenex 0x067, Mythenklinge 0x06B, Gadesklinge 0x06C, Zenitschwert 0x06D, Krebsstein 0x16E,
+    -- Hydrastein 0x174, Gorgonstein 0x17F.
+    -- Ab priority_item_min gelten Prioritaets-Umweg/-Bonus wie bei fehlenden Heilzaubern.
+    -- 29.11. [Nutzer + Speedrun-Blatt]: Todesschwert (Maxim, langsam, hinderlich im Endkampf) nur 400.
+    priority_items={[0x2D]=250,[0x045]=400,[0x07D]=1000,[0x092]=1000,[0x02C]=1000,
+        [0x066]=400,[0x067]=400,[0x06B]=400,[0x06C]=400,[0x06D]=400,[0x16E]=400,[0x174]=400,[0x17F]=400},
+    priority_once={[0x045]=true,[0x07D]=true,[0x092]=true,
+        [0x066]=true,[0x067]=true,[0x06B]=true,[0x06C]=true,[0x06D]=true,[0x16E]=true,[0x174]=true,[0x17F]=true},
+    priority_item_min=400,
+    -- skip_until_floor (Etage 1..n keine gewoehnlichen Truhen) setzt der Bot aus CFG.CHEST_SKIP_UNTIL_FLOOR.
     -- Truhe am Weg zuerst, wenn sie den Weg zum Ziel um hoechstens so viele Schritte verlaengert.
     pickup_max_extra=6,
     -- 28.11. [Nutzer, Messung Lauf 113656: Truhen+Treppe-Schritte bis 2x der guten Reihenfolge]:
@@ -68,6 +85,12 @@ return {
     -- 28.11. [Nutzer]: erste Checkliste. Erfuellt -> Truhen nur noch nebenbei ("Zuegig absteigen");
     -- spaeter soll dann der Treppensprinter-Modus folgen. Heilzauber: Stronger/Champion, Belebung:
     -- Rally/Valor [Annahme: Strong zaehlt nicht]; Kapsel = aktives Monster, Klasse 4.
-    checklist={items={dekarschwert=0x054},any_spell={heilzauber={0x1A,0x1B},belebezauber={0x1D,0x1E}},
+    -- 29.11. [Nutzer]: dazu eine Todeswaffe (beliebige der drei) und "Go Mode" (Community-Blatt GM):
+    -- mindestens 2 Finisher - Items oben oder Zauber Abaddon (0x20, US Zap; DE-ROM-Name).
+    -- Furie (0x14, US Trick, +ANG fuer alle) ist Bonus, nicht Pflicht.
+    -- Todeswaffe fuer die Checkliste nur Todesrute/Hackebeil (Artea) [Nutzer 29.11.].
+    checklist={items={dekarschwert=0x054},any_item={todeswaffe={0x07D,0x092}},
+        at_least={finisher={n=2,items={0x066,0x067,0x06B,0x06C,0x06D,0x16E,0x174,0x17F},spells={0x20}}},
+        any_spell={heilzauber={0x1A,0x1B},belebezauber={0x1D,0x1E}},
         capsule_form=4},
 }

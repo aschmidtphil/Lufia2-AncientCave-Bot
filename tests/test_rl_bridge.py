@@ -586,7 +586,7 @@ class BotPerfAndScarcityTests(unittest.TestCase):
         for a, c in ([("DISPLAY_OVERLAY = true,", "DISPLAY_OVERLAY = false,"), ("MAX_ACTIONS = 20000,", "MAX_ACTIONS = 12,"),
                      ("TARGET_FLOOR = 99,", "TARGET_FLOOR = 1,"), ("AUTO_EQUIP = true,", "AUTO_EQUIP = false,"),
                      ("LOOT_TARGET_FLOOR = false,", "LOOT_TARGET_FLOOR = true,"), ("AUTO_HEAL = true,", "AUTO_HEAL = false,"),
-                     ("RUN_RECORD = true,", "RUN_RECORD = false,"), ("CLEAR_UNTIL_FLOOR = 20,", "CLEAR_UNTIL_FLOOR = false,")]
+                     ("RUN_RECORD = true,", "RUN_RECORD = false,"), ("CLEAR_UNTIL_FLOOR = false,", "CLEAR_UNTIL_FLOOR = false,")]
                     + ([("LOW_RESOURCE_RUSH = false,", "LOW_RESOURCE_RUSH = true,")] if rush else [])):
             assert a in script, a
             script = script.replace(a, c)

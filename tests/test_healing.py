@@ -295,6 +295,18 @@ class HealingTests(unittest.TestCase):
         self.assertIn('76', uses[-1]+uses[0])
         self.assertEqual(self.screen, 'field')
 
+    def test_curselifter_spares_member_with_deadly_weapon(self):
+        # 29.11.: Todesschwert (0x045) wirkt nur verflucht - Maxim bekommt keinen Fluchheiler,
+        # auch wenn er noch ein anderes verfluchtes Teil traegt; Dekar wird weiter entflucht.
+        self.equip(0, 0, 0x045)
+        self.equip(0, 2, 267)
+        self.equip(1, 0, 76)
+        self.stat_controller(0x2C, 3)
+        self.assertEqual(self.controller.run(), ('uncursed', 1))
+        self.assertEqual(self.equipment(0)[0], 0x045)
+        self.assertEqual(self.equipment(0)[2], 267)
+        self.assertEqual(self.equipment(1)[0], 77)
+
     def test_curselifter_is_kept_without_cursed_equipment(self):
         self.equip(1, 0, 77)
         self.stat_controller(0x2C, 1)

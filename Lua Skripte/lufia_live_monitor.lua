@@ -172,16 +172,8 @@ function M.new(cfg)
             local label=tag
             forms.button(self.form,label,function() self.mark(label) end,12+(i-1)*170,790,165,30)
         end
-        if cfg.toggle_pause then
-            forms.button(self.form,'Bot Pause / Weiter',function()
-                local paused=cfg.toggle_pause()
-                note(paused and 'BOT PAUSIERT: manuelle Steuerung' or 'BOT WIRD FORTGESETZT')
-                event('manual_pause',tostring(paused))
-            end,12,829,165,26)
-            forms.label(self.form,'Vor manueller Bedienung Bot pausieren; Dialog schliessen, dann Weiter.',185,829,845,22)
-        else
-            forms.label(self.form,'Markierung = sichtbaren Zustand bezeugen + privaten WRAM-Snapshot sichern. Keine Spieleingabe.',12,829,1020,22)
-        end
+        -- 29.11. [Nutzer]: Knopf "Bot Pause / Weiter" entfernt (brachte den Bot meist zum Absturz).
+        forms.label(self.form,'Markierung = sichtbaren Zustand bezeugen + privaten WRAM-Snapshot sichern. Keine Spieleingabe.',12,829,1020,22)
         self.footer=forms.label(self.form,'',12,862,1018,54)
     end
     -- 14.11.: Dashboard auf einer Zeichenflaeche. Hoher Kontrast, mind. 10-pt-Schrift,
@@ -204,6 +196,34 @@ function M.new(cfg)
         local names=context.item_names_de
         return names and names[id] or DE[id] or core.item_name(id)
     end
+    -- 29.11. [Nutzer]: Go-Modus / Todeswaffen / Fluchheiler im Monitor hervorheben. Namen aus der DE-ROM
+    -- (Itemtabelle 0xF5ED5, Zaubertabelle 0x19FAAB); Auswahl laut Checkliste in lufia_loot_values.lua.
+    local GO={dekar=0x054,deadly={0x07D,0x092},sword=0x045,curse=0x02C,hydra=0x174,
+        finisher={0x066,0x067,0x06B,0x06C,0x06D,0x16E,0x174,0x17F},finisher_spell=0x20,trick=0x14,
+        heal={0x1A,0x1B},revive={0x1D,0x1E}}
+    local DE_NAMES={[0x054]='Dekarschwert',[0x07D]='Todesrute',[0x092]='Hackebeil',[0x045]='Todesschwert',
+        [0x02C]='Fluchheiler',[0x066]='Ahnenschwert',[0x067]='Echsenex',[0x06B]='Mythenklinge',[0x06C]='Gadesklinge',
+        [0x06D]='Zenitschwert',[0x16E]='Krebsstein',[0x174]='Hydrastein',[0x17F]='Gorgonstein'}
+    local DE_SPELLS={[0x14]='Furie',[0x1A]='Staerker',[0x1B]='Champion',[0x1D]='Helfer',[0x1E]='Valor',[0x20]='Abaddon',
+        [0x09]='Sturm',[0x0A]='Tornado',[0x0B]='Frostfee'}
+    local GO_ITEM={}
+    for _,id in ipairs(GO.deadly) do GO_ITEM[id]='deadly' end
+    GO_ITEM[GO.sword]='deadly';GO_ITEM[GO.curse]='curse';GO_ITEM[GO.dekar]='go'
+    for _,id in ipairs(GO.finisher) do GO_ITEM[id]='go' end
+    local GO_SPELL={[0x20]='go',[0x14]='go',[0x1A]='go',[0x1B]='go',[0x1D]='go',[0x1E]='go'}
+    local function go_name(context,id) return DE_NAMES[id] or item_de(context,id) end
+    -- Wo ist das Item? 'Artea traegt' / 'Beutel x2' / nil
+    local function where(o,id)
+        for _,c in ipairs(o.party or {}) do
+            for _,e in ipairs(c.equipment or {}) do if e.id==id then return c.name..' traegt' end end
+        end
+        local q=(o.inventory or {})[id] or 0
+        return q>0 and ('Beutel x'..q) or nil
+    end
+    local function knows(o,id)
+        for _,c in ipairs(o.party or {}) do for _,s in ipairs(c.spells or {}) do if s==id then return c.name end end end
+        return nil
+    end
     local function make_dashboard()
         if cfg.ui==false or cfg.classic_ui or not forms or not forms.pictureBox then return false end
         color('bg',250,250,252);color('ink',20,24,31);color('muted',84,92,104);color('line',200,206,214)
@@ -211,25 +231,19 @@ function M.new(cfg)
         color('good',30,110,48);color('warn',176,84,0);color('bad',176,32,32);color('ko',110,110,118)
         color('mp',22,92,170);color('ip',112,40,150);color('track',226,230,236);color('pause',196,120,0)
         color('note',255,247,214)
+        -- 29.11.: Hervorhebung Todeswaffen (violett), Go-Modus (gold), erfuellt (gruen), fehlt (grau).
+        color('deadly',120,30,160);color('deadlybg',240,228,250);color('gold',150,104,0);color('goldbg',255,240,190)
+        color('donebg',220,242,224);color('missbg',236,238,242)
         -- 14.11.: BizHawk malt ohne Angabe einen grauen Texthintergrund; transparent setzen.
         local okc,clear=pcall(forms.createcolor,0,0,0,0)
         C.clear=okc and clear or 0x00000000
         -- 22.11.: fester Kampfbereich unten (y 690-846), damit das Layout im Kampf gleich bleibt.
-        self.form=forms.newform(1080,970,cfg.title or 'Lufia II - Ahnenhoehlen-Bot',function() self.closed=true end)
-        self.canvas=forms.pictureBox(self.form,8,8,1048,850)
+        -- 29.11. [Nutzer]: Knoepfe "Bot Pause / Weiter" (Absturzgefahr) und "Kampf-Snapshot" (nicht mehr
+        -- gebraucht) entfernt; der Platz geht an das Go-Modus-Feld. Nur Anzeige, keine Spieleingabe.
+        self.form=forms.newform(1080,985,cfg.title or 'Lufia II - Ahnenhoehlen-Bot',function() self.closed=true end)
+        self.canvas=forms.pictureBox(self.form,8,8,1048,902)
         pcall(forms.setDefaultTextBackground,self.canvas,C.clear)
-        -- Nur noch zwei Knoepfe: Pause fuer manuelles Spielen, Snapshot fuer die Kampfmessung.
-        if cfg.toggle_pause then
-            forms.button(self.form,'Bot Pause / Weiter',function()
-                local paused=cfg.toggle_pause()
-                note(paused and 'BOT PAUSIERT: manuelle Steuerung' or 'BOT WIRD FORTGESETZT')
-                event('manual_pause',tostring(paused))
-                self.next_ui=0
-            end,8,866,200,32)
-        end
-        forms.button(self.form,'Kampf-Snapshot',function() self.mark('Kampf-Snapshot');self.next_ui=0 end,216,866,200,32)
-        forms.label(self.form,'Snapshot = WRAM-Abbild + Notiz im Protokoll, keine Spieleingabe.',428,874,620,22)
-        self.footer=forms.label(self.form,'',8,904,1048,40)
+        self.footer=forms.label(self.form,'',8,914,1048,30)
         self.dashboard=true
         return true
     end
@@ -261,7 +275,9 @@ function M.new(cfg)
     end
     local friendly={floor_start='Neue Etage',chest_opened='Truhe geoeffnet',battle_start='Kampf beginnt',
         battle_end='Kampf vorbei',heal_use='Geheilt',revive_use='Wiederbelebt',mp_use='MP aufgefuellt',
-        stat_use='Stat-Item benutzt',spell_use='Heilzauber',accessory_equipped='Ring/Stein angelegt',
+        stat_use='Stat-Item benutzt',spell_use='Heilzauber',accessory_equipped='Angelegt (Ring/Stein/Todeswaffe)',
+        formation_end='Formation gesetzt',formation_fault='Formation: Fehler',level_behind='Unter Stufenziel: jagen',
+        target_probe='Messung Zielwahl',
         equipment_end='Optimal geprueft',heal_tile_used='Heilfeld benutzt',heal_tile_target='Heilfeld angesteuert',
         stop_no_path='KEIN WEG - Stopp',stop_error='STOPP',heal_fault='Versorgung: Fehler',
         equipment_fault='Ausruestung: Fehler',accessory_fault='Ring/Stein: Fehler',navigation_recovery='Schleifenschutz',
@@ -344,8 +360,17 @@ function M.new(cfg)
                 local ip=c.ptr and r(c.ptr+0xBC) or 0
                 text(x+10,y+96,'Zorn',C.muted,10,'Bold')
                 bar(x+50,y+98,96,12,ip/255,C.ip,ip>=255 and 'VOLL' or tostring(ip))
-                local weapon=c.equipment[1] and c.equipment[1].id~=0 and item_de(context,c.equipment[1].id) or '-'
-                text(x+10,y+120,'Waffe: '..weapon,C.muted,10)
+                local wid=c.equipment[1] and c.equipment[1].id or 0
+                local weapon=wid~=0 and go_name(context,wid) or '-'
+                if GO_ITEM[wid]=='deadly' then
+                    rect(x+6,y+116,cw-12,22,C.deadlybg,C.deadly)
+                    text(x+10,y+119,'TODESWAFFE: '..weapon,C.deadly,10,'Bold')
+                elseif GO_ITEM[wid]=='go' then
+                    rect(x+6,y+116,cw-12,22,C.goldbg,C.gold)
+                    text(x+10,y+119,'Go-Modus: '..weapon,C.gold,10,'Bold')
+                else
+                    text(x+10,y+120,'Waffe: '..weapon,C.muted,10)
+                end
             else
                 text(x+10,y+6,'(leer)',C.muted,12)
             end
@@ -381,10 +406,18 @@ function M.new(cfg)
             for _,c in ipairs(fc.chests) do
                 if y>py+ph-22 then break end
                 local ranked=context.loot and context.loot.ranks and context.loot.ranks[c.index]
-                local name=c.kind=='spell' and core.spell_name(c.id) or item_de(context,c.id)
+                local name=c.kind=='spell' and (DE_SPELLS[c.id] or core.spell_name(c.id)) or go_name(context,c.id)
                 local state_txt=c.open and 'offen' or (ranked and string.format('Wert %.0f',ranked.value) or 'zu')
                 local selected=context.loot and context.loot.selected==c.index and not c.open
                 local col=c.open and C.muted or selected and C.mp or C.ink
+                -- 29.11.: Todeswaffen / Fluchheiler (violett) und Go-Modus-Teile (gold) hervorheben.
+                local tag=c.kind=='spell' and GO_SPELL[c.id] or c.kind~='spell' and GO_ITEM[c.id]
+                if tag and not c.open then
+                    local deadly=tag=='deadly' or tag=='curse'
+                    rect(px+4,y-2,pw-8,19,deadly and C.deadlybg or C.goldbg,deadly and C.deadly or C.gold)
+                    col=deadly and C.deadly or C.gold
+                    name='!! '..name
+                end
                 text(px+10,y,string.format('%s#%d %s%s',selected and '> ' or '   ',c.index,c.blue and 'BLAU  ' or '',name),
                     col,10,c.open and 'Regular' or 'Bold')
                 text(px+pw-110,y,state_txt,col,10)
@@ -432,26 +465,67 @@ function M.new(cfg)
             text(qx+20,yy,c.name..': '..(#ss>0 and table.concat(ss,', ') or '-'),C.ink,10)
             yy=yy+18
         end
-        local ey=528;rect(8,ey,W-16,154,C.card,C.line)
-        text(18,ey+6,'Letzte Ereignisse',C.ink,14,'Bold')
-        local shown,yv={},ey+32
+        -- 29.11. [Nutzer] Go-Modus-Feld: Checkliste fuer den Endgegner, Todeswaffen, Fluchheiler, Finisher.
+        do
+            local gy=528;rect(8,gy,W-16,114,C.card,C.gold)
+            text(18,gy+6,'Go-Modus (Ausruestung fuer den Endgegner)',C.gold,14,'Bold')
+            local fin_n,fin_names=0,{}
+            for _,id in ipairs(GO.finisher) do
+                local w=where(o,id)
+                if w then fin_n=fin_n+1;fin_names[#fin_names+1]=go_name(context,id)..' ('..w..')' end
+            end
+            local ab=knows(o,GO.finisher_spell)
+            if ab then fin_n=fin_n+1;fin_names[#fin_names+1]='Abaddon ('..ab..')' end
+            local dk=where(o,GO.dekar)
+            local dw;for _,id in ipairs(GO.deadly) do dw=dw or (where(o,id) and (go_name(context,id)..' - '..where(o,id))) end
+            local hs;for _,id in ipairs(GO.heal) do hs=hs or (knows(o,id) and DE_SPELLS[id]) end
+            local rs;for _,id in ipairs(GO.revive) do rs=rs or (knows(o,id) and DE_SPELLS[id]) end
+            local capf=o.capsule and o.capsule.form or 0
+            local items={{'Dekarschwert',dk},{'Todeswaffe',dw},{string.format('Finisher %d/2',math.min(fin_n,2)),fin_n>=2},
+                {'Heilzauber',hs},{'Belebezauber',rs},{'Kapsel Stufe '..capf..'/4',capf>=4}}
+            local done=0
+            for k,it in ipairs(items) do
+                local ok=it[2] and true or false
+                if ok then done=done+1 end
+                local cx=18+(k-1)*170
+                rect(cx,gy+32,162,24,ok and C.donebg or C.missbg,ok and C.good or C.line)
+                text(cx+6,gy+36,(ok and 'OK  ' or '--  ')..it[1],ok and C.good or C.muted,10,'Bold')
+            end
+            text(W-200,gy+8,string.format('Checkliste %d/%d',done,#items),done==#items and C.good or C.ink,12,'Bold')
+            -- Zeile 2: Todeswaffen und Fluchheiler (violett).
+            local dparts={}
+            for _,id in ipairs({GO.deadly[1],GO.deadly[2],GO.sword}) do
+                local w=where(o,id);if w then dparts[#dparts+1]=go_name(context,id)..' ('..w..')' end
+            end
+            local curse=(o.inventory or {})[GO.curse] or 0
+            rect(18,gy+62,W-36,22,#dparts>0 and C.deadlybg or C.card,C.deadly)
+            text(24,gy+65,'Todeswaffen: '..(#dparts>0 and table.concat(dparts,', ') or 'keine')..'     Fluchheiler: '
+                ..(curse>0 and ('x'..curse) or 'keiner'),C.deadly,10,'Bold')
+            -- Zeile 3: Finisher, Hydrastein, Furie (gold).
+            local fu=knows(o,GO.trick)
+            text(24,gy+90,'Finisher: '..(#fin_names>0 and table.concat(fin_names,', ') or 'noch keiner')
+                ..(fu and ('     Furie ('..fu..')') or ''),#fin_names>0 and C.gold or C.muted,10,'Bold')
+        end
+        local ey=650;rect(8,ey,W-16,104,C.card,C.line)
+        text(18,ey+6,'Letzte Ereignisse',C.ink,13,'Bold')
+        local shown,yv={},ey+28
         local recent=context.recent_events or {}
         for k=#recent,1,-1 do
             local e=recent[k]
             if friendly[e.kind] then shown[#shown+1]=e end
-            if #shown>=6 then break end
+            if #shown>=4 then break end
         end
         for _,e in ipairs(shown) do
             local col=alarm[e.kind] and C.bad or C.ink
             text(18,yv,os.date('%H:%M:%S',e.time),C.muted,10)
             text(96,yv,'Etage '..tostring(e.floor),C.muted,10)
             text(170,yv,friendly[e.kind]..'  '..short(e.kind,e.details),col,10,alarm[e.kind] and 'Bold' or 'Regular')
-            yv=yv+20
+            yv=yv+18
         end
         if #shown==0 then text(18,yv,'Noch keine Ereignisse.',C.muted,10) end
         -- 22.11. Kampfbereich (immer sichtbar): im Kampf Gegner mit KP, Gefahr aus dem Gedaechtnis und
         -- wer laut Zugwarteschlange gerade handelt (7E:00D5 -> 7E:1B8C, DE bestaetigt); sonst der letzte Kampf.
-        local by=690;rect(8,by,W-16,152,o.battle and C.note or C.card,o.battle and C.bad or C.line)
+        local by=760;rect(8,by,W-16,140,o.battle and C.note or C.card,o.battle and C.bad or C.line)
         if o.battle then
             text(18,by+6,'Kampf laeuft',C.bad,14,'Bold')
             local qp=r(0xD5)+256*r(0xD6)

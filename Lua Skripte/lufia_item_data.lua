@@ -244,10 +244,19 @@ end
 -- oder bei Maxim einen kleinen Tausch auszuloesen. Mitglieder vor options.first_open
 -- (im Menue schon bearbeitet) behalten ihre Teile. Getragene Teile anderer Mitglieder werden
 -- nicht umverteilt (dafuer muesste ein schon bearbeitetes Mitglied erneut ins Menue).
+-- 29.11. [Nutzer + Speedrun-Praxis]: feste Traeger fuer einzelne Ringe/Steine (Item-ID -> Charakter-ID).
+-- Hydrastein 0x174 (+20 BEW) an Artea (3): schnellste Figur, sicherere Flucht. Ist der Traeger nicht in
+-- der Gruppe, gilt die normale Gewinnregel.
+M.PREFERRED_WEARER={[0x174]=3}
+-- Waffe -> Traeger (Charakter-ID). Todesschwert bewusst nicht (Maxim langsam, hinderlich im Endkampf).
+M.WEAPON_WEARER={[0x07D]=3,[0x092]=3}
 function M.plan_team(items,o,options)
     options=options or {}
     local first=options.first_open or 1
     local pairs_list={}
+    local pref=options.preferred or M.PREFERRED_WEARER
+    local present={}
+    for _,c in ipairs(o.party) do if c.valid~=false then present[c.id]=true end end
     for index,c in ipairs(o.party) do
         if index>=first and c.valid~=false then
             for _,slot in ipairs({M.RING_SLOT,M.JEWEL_SLOT}) do
@@ -257,13 +266,37 @@ function M.plan_team(items,o,options)
                     local base=M.score(cur,c,options.weights,options.ip)
                     for id,qty in pairs(o.inventory) do
                         local it=items[id]
-                        if qty>0 and it and it.slot==slot and not it.cursed and M.wearable(it,c.id) then
+                        local owner=pref[id]
+                        local reserved=owner and present[owner] and M.wearable(it,owner)
+                        if qty>0 and it and it.slot==slot and not it.cursed and M.wearable(it,c.id)
+                            and not (reserved and owner~=c.id) then
                             local gain=M.score(it,c,options.weights,options.ip)-base
+                            if reserved and owner==c.id then gain=gain+1000 end
                             if gain>(options.min_gain or 1) then
                                 pairs_list[#pairs_list+1]={member=index,char_id=c.id,slot=slot,
                                     from=current,to=id,gain=gain,ip=it.ip}
                             end
                         end
+                    end
+                end
+            end
+        end
+    end
+    -- 29.11. [Nutzer + Speedrun-Blatt]: Todesrute 0x07D / Hackebeil 0x092 gezielt in Arteas Waffenplatz
+    -- (Optimal legt sie nie an: ANG 0, verflucht). Nur wenn die getragene Waffe nicht verflucht ist
+    -- (sonst unmoeglich) und noch keine Todeswaffe getragen wird. Gleicher Menueweg wie Ringe/Steine,
+    -- Waffe = Zeile 1 der Platzliste [Nutzer: Waffen, Ruestung, Schild, Helm, Ring, Stein].
+    local ww=options.weapon_wearer or M.WEAPON_WEARER
+    for index,c in ipairs(o.party) do
+        if index>=first and c.valid~=false then
+            local current=c.equipment[1] and c.equipment[1].id or 0
+            local cur=items[current]
+            if not ww[current] and (current==0 or cur and not cur.cursed) then
+                for id,qty in pairs(o.inventory) do
+                    local it=items[id]
+                    if qty>0 and it and ww[id]==c.id and it.slot==1 and M.wearable(it,c.id) then
+                        pairs_list[#pairs_list+1]={member=index,char_id=c.id,slot=1,from=current,to=id,
+                            gain=2000,ip=it.ip,deadly=true}
                     end
                 end
             end

@@ -428,8 +428,9 @@ class LootTests(unittest.TestCase):
         script = script.replace('LOOT_TARGET_FLOOR = false,', 'LOOT_TARGET_FLOOR = true,')
         script = script.replace('AUTO_HEAL = true,', 'AUTO_HEAL = false,').replace('RUN_RECORD = true,', 'RUN_RECORD = false,')
         # Normalmodus (Schrott bleibt liegen); der Raeummodus oeffnet absichtlich alles.
-        assert 'CLEAR_UNTIL_FLOOR = 20,' in script
-        script = script.replace('CLEAR_UNTIL_FLOOR = 20,', 'CLEAR_UNTIL_FLOOR = false,')
+        assert 'CLEAR_UNTIL_FLOOR = false,' in script
+        # 29.11.: synthetische Etage 1 - die Etage-1-4-Truhensperre hier aus (eigener Test unten).
+        script = script.replace('CHEST_SKIP_UNTIL_FLOOR = 4,', 'CHEST_SKIP_UNTIL_FLOOR = false,')
         with tempfile.TemporaryDirectory() as td:
             script = script.replace("RUN_ROOT = SCRIPT_DIR..'../Lufia_RAM_Lab/',", 'RUN_ROOT = [['+Path(td).as_posix()+'/]],')
             with chdir(LUA):
@@ -516,6 +517,36 @@ class EarlyPhaseAndPickupTests(unittest.TestCase):
         self.assertEqual(best.chest.index, 0)
         self.assertIsNone(memory.pickup)
 
+    def test_floor_1_to_4_skips_ordinary_chests_only(self):
+        # 29.11. Nutzer + Community: Etage 1-4 nur Kram; blau und Todeswaffen weiter.
+        self.values.skip_until_floor = 4
+        (best, _), memory = self.choose(2, [[0, 0x48, 9, 0]], [[10, 10, 8, 0]])
+        self.assertIsNone(best)
+        self.assertEqual(memory.why[0], 'early_skip')
+        (best, _), _ = self.choose(2, [[0, 0x07D, 9, 0]], [[10, 10, 8, 0]])
+        self.assertIsNotNone(best)
+        (best, _), _ = self.choose(5, [[0, 0x48, 9, 0]], [[10, 10, 8, 0]])
+        self.assertIsNotNone(best)
+
+    def test_deadly_weapon_is_collected_despite_long_detour_on_late_floor(self):
+        # 29.11. Nutzer: Todeswaffen/Fluchheiler "immer einsammeln" - Umweg 150 auf Etage 30.
+        (best, _), _ = self.choose(30, [[0, 0x48, 9, 0]], [[150, 150, 8, 0]])
+        self.assertIsNone(best)
+        for wid in (0x045, 0x02C):
+            (best, _), _ = self.choose(30, [[0, wid, 9, 0]], [[150, 150, 8, 0]])
+            self.assertIsNotNone(best, hex(wid))
+
+    def test_deadly_weapon_priority_only_until_owned(self):
+        o = self.lua.eval("""function() return {inventory={},party={{valid=true,hp=100,max_hp=100,
+            status=0,spells={},equipment={}}}} end""")()
+        for wid in (0x045, 0x07D, 0x092):
+            c = self.lua.table_from({'kind': 'item', 'id': wid, 'blue': False})
+            self.assertGreaterEqual(self.loot.value(o, c, self.values), 240)
+            self.assertTrue(self.loot.wanted_late(o, c, self.values))
+        o.inventory[0x045] = 1
+        c = self.lua.table_from({'kind': 'item', 'id': 0x045, 'blue': False})
+        self.assertLess(self.loot.value(o, c, self.values), 240)
+
     def test_gotteshand_is_a_high_priority_chest(self):
         # 29.11. Nutzer: Gotteshand (0x2D, ROM-Wert 1) blockiert sonst ab Etage 20 Truhenplaetze.
         o = self.lua.eval("function() return {inventory={},party={{valid=true,hp=100,max_hp=100,status=0,spells={}}}} end")()
@@ -531,9 +562,16 @@ class EarlyPhaseAndPickupTests(unittest.TestCase):
         done, st = self.loot.checklist(o, self.values)
         self.assertFalse(done)
         self.assertEqual(dict(st.items()), {'dekarschwert': True, 'heilzauber': True,
-                                            'belebezauber': True, 'kapsel': False})
+                                            'belebezauber': True, 'kapsel': False, 'todeswaffe': False,
+                                            'finisher': False})
         self.assertFalse(self.loot.collection_ready(o, self.values))
         o.capsule.form = 4
+        # 29.11.: eine beliebige Todeswaffe (hier Todesrute im Beutel) und 2 Finisher (Krebsstein +
+        # Zauber Abaddon 0x20) vervollstaendigen die Liste; ein Finisher allein reicht nicht.
+        o.inventory[0x07D] = 1
+        o.inventory[0x16E] = 1
+        self.assertFalse(self.loot.checklist(o, self.values)[0])
+        o.party[1].spells = self.lua.table_from([0x1B, 0x1D, 0x20])
         self.assertTrue(self.loot.checklist(o, self.values)[0])
         self.assertTrue(self.loot.collection_ready(o, self.values))
         o.party[1].spells = self.lua.table_from([0x19, 0x1D])   # nur Strong zaehlt nicht

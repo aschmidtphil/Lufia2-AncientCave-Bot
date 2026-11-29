@@ -34,6 +34,12 @@ M.CORE_IDS={[167]=true,[168]=true,[169]=true,[170]=true} -- 167-169 DE benannt, 
 -- 22.11. [Nutzer]: gegen diese Arten wirkt der Hauptzauberer den teuersten bezahlbaren Angriffszauber
 -- auf alle (ausser er muss heilen). 172 = Gigatruhe [DE-Kampfdatensatz, Name aus dem Recorder].
 M.AOE_SPECIES={[172]=true}
+-- 29.11. Element je Angriffszauber [US-Reihenfolge, DE-Zaubertabelle in gleicher Folge: Schock/Blitz/Donner,
+-- Funke/Glutball/Phoenix, Tropfen/Aquata/Drache, Sturm/Tornado/Frostfee, Noddaba/Abaddon].
+M.SPELL_ELEMENT={[0x00]='Thunder',[0x01]='Thunder',[0x02]='Thunder',[0x03]='Fire',[0x04]='Fire',[0x05]='Fire',
+    [0x06]='Water',[0x07]='Water',[0x08]='Water',[0x09]='Ice',[0x0A]='Ice',[0x0B]='Ice',[0x1F]='Light',[0x20]='Light'}
+-- Todeswaffen [DE-ROM]: Todesschwert 0x045, Todesrute 0x07D, Hackebeil 0x092 (ANG 0/20, nur Sofort-Tod).
+M.DEADLY_WEAPONS={[0x045]=true,[0x07D]=true,[0x092]=true}
 M.IP_ATTACK={attack_all=true,attack_all_strong=true,hp_half=true,hp_quarter=true,
     hp_sixth=true,hp_eighth=true,attack_single=true,attack_single_strong=true}
 
@@ -297,15 +303,10 @@ function M.new(ctx,options)
                     end
                     if caster and caster.ptr==c.ptr then
                         local _,reserve=usable(c)
-                        local pick
-                        for _,id in ipairs(c.spells) do
-                            local info=ctx.spell_info(id)
-                            if info and info.attack and info.all and info.target>=0x50 and c.mp>=info.mp+reserve
-                                and (not pick or info.mp>pick.mp) then pick=info end
-                        end
+                        local pick=self.pick_attack_spell(c,reserve)
                         if pick then
                             return {kind='core',spell={id=pick.id,mp=pick.mp,name=pick.name},index=index_of(pick.id),
-                                reason=reason..';mp='..c.mp}
+                                reason=reason..';mp='..c.mp..';elem='..tostring(pick.element_factor or 1)}
                         end
                     end
                 elseif cores>0 then
@@ -383,7 +384,52 @@ function M.new(ctx,options)
             end
             if best then return {kind='ip',slot=best.slot,ip=best.ip,reason='gauge='..c.ip} end
         end
+        -- 6. [Nutzer 29.11. + Referenz]: Figur mit Todeswaffe (ANG 0/20) gegen einen Trupp, der nur aus
+        -- gegen Sofort-Tod immunen Gegnern besteht: normaler Angriff waere wirkungslos. Dann Angriffszauber
+        -- auf alle (Heilreserve bleibt), sonst blocken.
+        if ctx.death_immune and M.DEADLY_WEAPONS[c.equipment[0] or 0] then
+            local list=self.enemies()
+            local all_immune=#list>0
+            for _,e in ipairs(list) do if not ctx.death_immune(e.species) then all_immune=false end end
+            if all_immune then
+                local reserve=0
+                for _,sp in ipairs(M.HEAL_ALL) do
+                    if index_of(sp.id) and (reserve==0 or sp.mp<reserve) then reserve=sp.mp end
+                end
+                local pick=ctx.spell_info and self.pick_attack_spell(c,reserve)
+                if pick and cfg.use_core then
+                    return {kind='core',spell={id=pick.id,mp=pick.mp,name=pick.name},index=index_of(pick.id),
+                        reason='deadly_vs_immune;mp='..c.mp}
+                end
+                if cfg.use_block then return {kind='block',reason='deadly_vs_immune'} end
+            end
+        end
         return nil
+    end
+    -- 29.11. Staerkster bezahlbarer Angriffszauber auf alle, gewichtet mit den Elementschwaechen der
+    -- lebenden Gegner (ctx.element_factor: 2 je Schwaeche, 0.5 je Resistenz, 0 bei Immunitaet).
+    -- Ohne Faktorquelle wie bisher: hoechste MP-Kosten.
+    function self.pick_attack_spell(c,reserve)
+        local list=self.enemies()
+        local pick,best
+        for _,id in ipairs(c.spells) do
+            local info=ctx.spell_info and ctx.spell_info(id)
+            if info and info.attack and info.all and info.target>=0x50 and c.mp>=info.mp+(reserve or 0) then
+                local f=1
+                local el=M.SPELL_ELEMENT[id]
+                if ctx.element_factor and el and #list>0 then
+                    f=0
+                    for _,e in ipairs(list) do f=f+ctx.element_factor(e.species,el) end
+                    f=f/#list
+                end
+                local score=info.mp*f
+                if not best or score>best or score==best and info.mp>pick.mp then
+                    pick={id=info.id,mp=info.mp,name=info.name,element_factor=f};best=score
+                end
+            end
+        end
+        if pick and best<=0 then return nil end
+        return pick
     end
 
     local function heal_all(origin,plan)
@@ -393,6 +439,12 @@ function M.new(ctx,options)
         if r(0x12)~=plan.index then fail('spell_index_mismatch') end
         tap('A')
         wait(function() local n=snapshot();return same_member(n,origin) and n.mode==M.TARGET_PARTY_ALL and n.side==0 end,'party_target_missing')
+        -- 29.11. Messmodus: Zielmarken der Gruppe VOR R (zeigt die Einzelauswahl? -> Wiederbeleben im Kampf).
+        do
+            local pm={}
+            for _,a in ipairs(M.PARTY_SELECTED) do pm[#pm+1]=string.format('%02X',r(a)) end
+            emit('party_target_probe',string.format('cursor=%d;pmark=%s;ptr=%04X',r(0x26),table.concat(pm,'/'),origin.ptr))
+        end
         local function all_marked()
             local n=0
             for _,a in ipairs(M.PARTY_SELECTED) do if r(a)==0xFF then n=n+1 end end

@@ -90,7 +90,8 @@ function M.field_encounters(r,o)
             if plausible and nonzero and #ids>0 and valid(x,y) then
                 local core=false
                 for _,id in ipairs(ids) do core=core or id>=167 and id<=170 end
-                out[#out+1]={slot=slot,actor_id=actor,index=index,x=x,y=y,ids=ids,
+                -- 29.11. [DE gemessen]: 7E:070A+Platz = Bewegungsmuster (lufia_enemy_patterns.lua).
+                out[#out+1]={slot=slot,actor_id=actor,index=index,x=x,y=y,ids=ids,pattern=r(0x070A+slot),
                     names=table.concat(labels,', '),core_candidate=core,validated=false,source='US-layout'}
             end
         end

@@ -13,6 +13,11 @@ class CoreHuntTests(unittest.TestCase):
         script = (LUA/'lufia_ahnenhoehlen_bot_v1_7_9.lua').read_text(encoding='utf-8')
         prefix = script.split('local function heal_tile_needed()', 1)[0]
         prefix = prefix.replace('DISPLAY_OVERLAY = true,', 'DISPLAY_OVERLAY = false,')
+        self.only_cores = prefix
+        # Bisherige Tests pruefen den alten Raeum-/Stufenmodus (seit 29.11. per Standard aus).
+        prefix = prefix.replace('CLEAR_UNTIL_FLOOR = false,', 'CLEAR_UNTIL_FLOOR = 10,')
+        prefix = prefix.replace('HUNT_UNTIL_FLOOR = 0,', 'HUNT_UNTIL_FLOOR = 10,')
+        prefix = prefix.replace('LEVEL_TARGETS = false,', 'LEVEL_TARGETS = {{floor=1,level=1},{floor=20,level=10},{floor=40,level=18},{floor=43,level=22},{floor=99,level=29}},')
         self.choose, self.state = self.lua.eval("function(s) return assert(load(s,'main'))() end")(
             prefix+'\nreturn choose_hunt,state')
         for slot in range(8, 40):
@@ -44,6 +49,18 @@ class CoreHuntTests(unittest.TestCase):
         analysis = self.lua.table_from({'path_to': self.path_to})
         return self.choose(o or self.party(1, 1, 1, 1), analysis, loot, self.x, self.y, floor, 'k', self.field_encounters)
 
+    def test_default_hunts_only_cores_from_floor_1(self):
+        # 29.11. [Nutzer]: "wir jagen nur noch Kloetze" - Standardwerte, keine Jagd auf gewoehnliche Gegner.
+        choose, _ = self.lua.eval("function(s) return assert(load(s,'main'))() end")(self.only_cores+' return choose_hunt,state')
+        self.choose = choose
+        self.enemy(9, 21, 20, [18])
+        lvl1 = self.lua.table_from({'party_valid': True, 'phase': 'field_candidate', 'party': self.lua.table_from([
+            self.lua.table_from({'valid': True, 'hp': 100, 'max_hp': 100, 'status': 0, 'level': 1}) for _ in range(4)])})
+        self.assertIsNone(self.run_choose(2, o=lvl1))
+        self.assertIsNone(self.run_choose(30, o=lvl1))
+        self.enemy(10, 30, 20, [167, 18])
+        self.assertEqual(self.run_choose(2, o=lvl1).slot, 10)
+
     def test_late_floor_ignores_normal_enemy_but_hunts_lavaklotz_far_away(self):
         self.enemy(9, 22, 20, [113, 113])
         self.assertIsNone(self.run_choose(32))
@@ -64,11 +81,22 @@ class CoreHuntTests(unittest.TestCase):
         self.assertIsNone(self.run_choose(40, o=self.party(1, 1, 0.25, 1)))
         self.assertEqual(self.run_choose(40, o=self.party(1, 0.6, 0.35, 0.6)).slot, 10)
 
-    def test_clear_mode_hunts_far_normal_enemy_until_floor_20_only(self):
+    def test_clear_mode_hunts_far_normal_enemy_until_floor_10_only(self):
+        # 29.11. Versuch "weniger kaempfen": Raeummodus nur noch bis Etage 10 (vorher 20).
         self.enemy(9, 20, 80, [18])  # 60 Schritte > HUNT_MAX_STEPS
-        c = self.run_choose(18)
+        c = self.run_choose(8)
         self.assertEqual((c.slot, c.clear), (9, True))
-        self.assertIsNone(self.run_choose(21))
+        self.assertIsNone(self.run_choose(11))
+
+    def test_party_below_level_target_hunts_normal_enemies(self):
+        # Stufenziel Etage 30: 10 + 8*10/20 = 14. Stufe 9 liegt darunter -> naher Gegner wird gejagt.
+        self.enemy(9, 22, 20, [113, 113])
+        def party(level):
+            return self.lua.table_from({'party_valid': True, 'phase': 'field_candidate', 'party': self.lua.table_from([
+                self.lua.table_from({'valid': True, 'hp': 100, 'max_hp': 100, 'status': 0, 'level': level})
+                for _ in range(4)])})
+        self.assertIsNotNone(self.run_choose(30, o=party(9)))
+        self.assertIsNone(self.run_choose(30, o=party(15)))
 
     def test_clear_mode_ignores_party_health_but_takes_nearer_chest_first(self):
         # 22.11. Nutzer: bis Etage 20 keine Jagdschwelle - alle Gegner bekaempfen.

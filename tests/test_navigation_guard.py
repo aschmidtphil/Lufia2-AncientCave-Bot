@@ -101,6 +101,9 @@ class NavigationGuardTests(unittest.TestCase):
         assert 'EDGE_WALLS = true,' in script
         if not edge_walls:
             script = script.replace('EDGE_WALLS = true,', 'EDGE_WALLS = false,')
+        # 29.11.: Aufnahme (Etage 4) prueft den Weg zur Truhe; die neue Etage-1-4-Truhensperre aus.
+        assert 'CHEST_SKIP_UNTIL_FLOOR = 4,' in script
+        script = script.replace('CHEST_SKIP_UNTIL_FLOOR = 4,', 'CHEST_SKIP_UNTIL_FLOOR = false,')
         prefix = script.split('state.stair_retries=0', 1)[0]
         with chdir(LUA):
             api = self.lua.eval("function(s) return assert(load(s,'main'))() end")(
