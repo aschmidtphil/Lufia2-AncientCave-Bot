@@ -52,6 +52,9 @@ function M.new(ctx,options)
         -- alles raushauen: staerkster bezahlbarer Angriffszauber auf alle (Heilreserve bleibt),
         -- dazu wie bisher Heilen auf alle und Zornattacken. nil = aus.
         allout_loss=0.30,
+        -- 29.11. [Nutzer]: auch gegen schnelle Arten (Ninja/Meuchler ~1,8 Felder je Bewegung) alles raushauen,
+        -- unabhaengig vom Gefahrengedaechtnis (Meuchler galten nicht als toedlich, Etage 37 verloren).
+        allout_fast=1.5,
         confirm_retries=2,max_disables=3,max_list_steps=12,enabled=true,
         use_heal=true,use_ip=true,use_absorb=true,use_core=true,use_block=true}
     for k,v in pairs(options or {}) do cfg[k]=v end
@@ -263,6 +266,12 @@ function M.new(ctx,options)
             if cfg.allout_loss and ctx.spell_info and cores==0 and special==0 then
                 local t=self.threat()
                 allout=t.loss~=nil and t.loss>=cfg.allout_loss
+                if not allout and cfg.allout_fast and ctx.enemy_fast then
+                    local ids={}
+                    for _,e in ipairs(self.enemies()) do ids[#ids+1]=e.species end
+                    local sp=ctx.enemy_fast(ids)
+                    allout=sp~=nil and sp>=cfg.allout_fast
+                end
             end
             if cores>0 or special>0 or allout then
                 local reason=string.format('cores=%d;special=%d;allout=%d',cores,special,allout and 1 or 0)

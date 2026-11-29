@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/hero_en.jpg" width="100%" alt="Adventurers over the floating realm (AI-generated artwork)">
+
 # Lufia2-AncientCave-Bot
 
 **An autonomous Lua bot that dives into the Ancient Cave of *Lufia II* (German SNES version), built by reverse-engineering the game's RAM live in the emulator.**
@@ -8,9 +10,9 @@
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-3fa7ff) ![Lua](https://img.shields.io/badge/Lua-5.4-2c2d72) ![BizHawk](https://img.shields.io/badge/emulator-BizHawk-ff9f45) ![Python](https://img.shields.io/badge/Python-3.10%2B-3ccf8e) ![Best floor](https://img.shields.io/badge/best%20floor-65%20%2F%2099-f2b544)
 
-<img src="docs/images/floor_replay.gif" width="640" alt="Replay of one floor: the bot's path, enemy trails, chests and the stairs, all read from WRAM">
+<img src="docs/images/floor_replay_en.gif" width="820" alt="Replay of one floor: the bot's path, enemy trails, chests and the stairs, all read from WRAM">
 
-<sub>One floor as the bot sees it: raw tile values from WRAM, its own path (cyan), enemy trails (red), chests (gold), battles (✕) and the stairs (★).</sub>
+<sub>One floor as the bot sees it: raw tile values from WRAM, its own path, enemy trails, chests, battles and the stairs. All 7 chests opened in 188 steps; a good tour over them would take 184.</sub>
 
 </div>
 
@@ -45,21 +47,13 @@ This project teaches a bot to do that **on its own**:
 
 ## Visual lab notes
 
-<p align="center"><img src="docs/images/progress.png" width="880" alt="Deepest floor per run over time with milestones"></p>
+<p align="center"><img src="docs/images/progress_en.png" width="880" alt="Deepest floor per run over time with milestones"></p>
 
 **Deepest floor per run.** Each dot is one autonomous run, and the line is the best result so far. The dashed lines mark when the main features arrived.
 
-<p align="center"><img src="docs/images/enemy_danger.png" width="880" alt="Enemy danger map"></p>
+<p align="center"><img src="docs/images/enemy_danger_en.png" width="880" alt="Enemy danger map"></p>
 
 **Enemy danger map.** Each dot is an enemy species: the floor where it usually appears, the party HP it costs per individual, how many battles it was seen in (size) and how fast it moves on the field (colour). Everything was learned from the bot's own battles.
-
-<p align="center"><img src="docs/images/capsule_feeding.png" width="880" alt="Capsule monster feeding progress and prediction accuracy"></p>
-
-**Capsule monster.** The feeding rule from the US decompilation (item value → tier → bars per form, with "craving" resets after an evolution) holds exactly in the German ROM: 210 of 210 feedings matched the prediction.
-
-<p align="center"><img src="docs/images/navigation_steps.png" width="880" alt="Steps per floor by goal vs. ideal chest tour"></p>
-
-**Where do the steps go?** Steps per floor split by goal, compared with a good tour over the chests that were actually opened. This measurement drove the switch to tour planning and to hunting enemies only near the route.
 
 ## How it works
 
@@ -147,7 +141,7 @@ Most code comments and research notes are in **German**, because the bot targets
 
 ## Disclaimer
 
-This is a fan and research project for education. It is not affiliated with Taito, Neverland or Nintendo. *Lufia* is a trademark of its respective owners. Do not ask for ROMs.
+This is a fan and research project for education. The title artwork is AI-generated and not taken from the game. It is not affiliated with Taito, Neverland or Nintendo. *Lufia* is a trademark of its respective owners. Do not ask for ROMs.
 
 ## License
 

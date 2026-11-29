@@ -329,6 +329,20 @@ class FieldSpellTests(unittest.TestCase):
         s.set_hp(1, 5)                        # kritisch -> Reserve faellt weg
         self.assertEqual(s.spells.plan(s.obs(), top).spell, 0x1A)
 
+    def test_no_rally_top_off_while_champion_is_affordable(self):
+        # 29.11. Nutzer: 2x Helfer = 20 MP, Champion 16 MP fuer alle -> beim Nachheilen kein Helfer.
+        s = self.s
+        s.learn(0, [0x1B, 0x1D])
+        s.set_mp(0, 120)
+        for i, mx in enumerate(MAX_HP):
+            s.set_hp(i, mx)
+        s.set_hp(1, int(MAX_HP[1]*0.8))                 # kleine Wunde: Champion lohnt nicht
+        top = s.lua.table_from({'top_off': True, 'top_off_below': 0.95})
+        self.assertIsNone(s.spells.plan(s.obs(), top)[0])
+        s.set_mp(0, 12)                                  # Champion nicht bezahlbar -> Helfer erlaubt
+        p = s.spells.plan(s.obs(), s.lua.table_from({'top_off': True, 'top_off_below': 0.95, 'rally_reserve': 0, 'battle_reserve': False}))
+        self.assertEqual(p.spell, 0x1D)
+
     def test_rally_is_only_a_fallback_behind_strong(self):
         s = self.s
         s.learn(0, [0x19, 0x1D])

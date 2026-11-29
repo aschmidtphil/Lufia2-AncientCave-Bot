@@ -267,7 +267,14 @@ function M.plan(o,options)
             return t.fraction<cfg.skip_above or useful>=cfg.min_use*h
         end
         local p,wanted=best_heal(wounded,{0x19,0x1A,0x1B},worth,wounded,{0x19,0x1A,0x1B,0x1E})
-        if not p and cfg.rally_heal and cfg.rally_top_off then
+        -- 29.11. [Nutzer, Lauf 110825: 48x Helfer, 13x Champion]: Helfer heilt ~100 einzeln (aufgeteilt auf
+        -- mehrere Ziele); 2x Helfer = 20 MP, Champion 16 MP heilt alle. Ist Champion bezahlbar, beim
+        -- Nachheilen keinen Helfer nehmen (lieber warten, bis sich Champion lohnt).
+        local champ_affordable=false
+        for _,c in ipairs(o.party) do
+            if not down(c) and c.status==0 and knows(c,0x1B) and c.mp>=M.spells[0x1B].mp then champ_affordable=true end
+        end
+        if not p and cfg.rally_heal and cfg.rally_top_off and not champ_affordable then
             local q,w2=best_heal(wounded,{0x1D},worth,wounded,{0x1D})
             p,wanted=q,wanted or w2
         end

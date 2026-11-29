@@ -50,7 +50,10 @@ return {
     -- verbessernde Ausruestung; siehe lufia_loot.wanted_late). Kraftwasser (2, 30 KP) bewusst nicht.
     -- Krafttrank/-sirup (3/4) und MP-Items (5-7) [Annahme, vom Nutzer nicht ausgeschlossen];
     -- Heiltrank/Regain (8) und Heilsirup/Miracle (9) [Nutzer: wertvoll, belebt, KP+MP voll].
-    late_items={[3]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true,[9]=true,[0x35]=true},
+    late_items={[3]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true,[9]=true,[0x35]=true,[0x2D]=true},
+    -- 29.11. [Nutzer]: "Gotteshand" (ID 0x2D, DE-ROM-Name; ROM-Wert 1) hohe Prioritaet - sonst taucht sie
+    -- zwischen Etage 20 und 40 immer wieder auf und blockiert einen Truhenplatz.
+    priority_items={[0x2D]=250},
     -- Truhe am Weg zuerst, wenn sie den Weg zum Ziel um hoechstens so viele Schritte verlaengert.
     pickup_max_extra=6,
     -- 28.11. [Nutzer, Messung Lauf 113656: Truhen+Treppe-Schritte bis 2x der guten Reihenfolge]:

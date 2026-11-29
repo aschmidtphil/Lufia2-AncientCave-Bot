@@ -516,6 +516,13 @@ class EarlyPhaseAndPickupTests(unittest.TestCase):
         self.assertEqual(best.chest.index, 0)
         self.assertIsNone(memory.pickup)
 
+    def test_gotteshand_is_a_high_priority_chest(self):
+        # 29.11. Nutzer: Gotteshand (0x2D, ROM-Wert 1) blockiert sonst ab Etage 20 Truhenplaetze.
+        o = self.lua.eval("function() return {inventory={},party={{valid=true,hp=100,max_hp=100,status=0,spells={}}}} end")()
+        c = self.lua.table_from({'kind': 'item', 'id': 0x2D, 'blue': False})
+        self.assertGreaterEqual(self.loot.value(o, c, self.values), 250)
+        self.assertTrue(self.loot.wanted_late(o, c, self.values))
+
     def test_checklist_dekar_heal_revive_and_capsule_form_4(self):
         # 28.11. Nutzer: Dekarschwert, Heil- und Belebezauber, aktives Kapselmonster Stufe 4.
         o = self.lua.eval("""function()

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/hero_de.jpg" width="100%" alt="Heldenblick über das schwebende Reich (KI-generiertes Bild)">
+
 # Lufia2-AncientCave-Bot
 
 **Ein autonomer Lua-Bot für die Ahnenhöhle in *Lufia II* (deutsche SNES-Fassung), entstanden durch Reverse Engineering des Spielspeichers direkt im Emulator.**
@@ -8,9 +10,9 @@
 
 ![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-3fa7ff) ![Lua](https://img.shields.io/badge/Lua-5.4-2c2d72) ![BizHawk](https://img.shields.io/badge/Emulator-BizHawk-ff9f45) ![Python](https://img.shields.io/badge/Python-3.10%2B-3ccf8e) ![Beste Etage](https://img.shields.io/badge/beste%20Etage-65%20%2F%2099-f2b544)
 
-<img src="docs/images/floor_replay.gif" width="640" alt="Wiedergabe einer Etage: Weg des Bots, Gegnerspuren, Truhen und Treppe, alles aus dem WRAM gelesen">
+<img src="docs/images/floor_replay_de.gif" width="820" alt="Wiedergabe einer Etage: Weg des Bots, Gegnerspuren, Truhen und Treppe, alles aus dem WRAM gelesen">
 
-<sub>Eine Etage aus Sicht des Bots: rohe Kachelwerte aus dem WRAM, sein Weg (türkis), Spuren der Gegner (rot), Truhen (gold), Kämpfe (✕) und die Treppe (★).</sub>
+<sub>Eine Etage aus Sicht des Bots: rohe Kachelwerte aus dem WRAM, sein Weg, die Spuren der Gegner, Truhen, Kämpfe und die Treppe. Alle 7 Truhen in 188 Schritten geöffnet; eine gute Tour über sie bräuchte 184.</sub>
 
 </div>
 
@@ -45,21 +47,13 @@ Dieses Projekt bringt einem Bot bei, das **selbstständig** zu tun:
 
 ## Laborbilder
 
-<p align="center"><img src="docs/images/progress.png" width="880" alt="Tiefste Etage je Lauf mit Meilensteinen"></p>
+<p align="center"><img src="docs/images/progress_de.png" width="880" alt="Tiefste Etage je Lauf mit Meilensteinen"></p>
 
 **Tiefste Etage je Lauf.** Jeder Punkt ist ein autonomer Lauf, die Linie der jeweils beste Wert. Die gestrichelten Linien zeigen, wann die wichtigsten Funktionen dazukamen.
 
-<p align="center"><img src="docs/images/enemy_danger.png" width="880" alt="Gefahrenkarte der Gegner"></p>
+<p align="center"><img src="docs/images/enemy_danger_de.png" width="880" alt="Gefahrenkarte der Gegner"></p>
 
 **Gefahrenkarte.** Jeder Punkt ist eine Gegnerart: auf welcher Etage sie meist auftaucht, wie viel Gruppen-KP sie je Exemplar kostet, wie oft sie bekämpft wurde (Größe) und wie schnell sie sich auf der Karte bewegt (Farbe). Alles stammt aus den eigenen Kämpfen des Bots.
-
-<p align="center"><img src="docs/images/capsule_feeding.png" width="880" alt="Kapselmonster: Fortschritt und Vorhersagegenauigkeit"></p>
-
-**Kapselmonster.** Die Futterregel aus der US-Decompilierung (Itemwert → Stufe → Balken je Klasse, Appetit wird nach einer Entwicklung zurückgesetzt) gilt in der deutschen ROM exakt: 210 von 210 Fütterungen wie vorhergesagt.
-
-<p align="center"><img src="docs/images/navigation_steps.png" width="880" alt="Schritte je Etage nach Ziel im Vergleich zur idealen Truhentour"></p>
-
-**Wohin gehen die Schritte?** Die Schritte je Etage nach Ziel, im Vergleich zu einer guten Tour über die tatsächlich geöffneten Truhen. Diese Messung führte zur Rundtour und zur Jagd nur noch am Weg.
 
 ## Aufbau
 
@@ -146,7 +140,7 @@ docs/ENTWICKLUNGSNOTIZEN.md  frühere interne Projektseite
 
 ## Hinweis
 
-Fan- und Forschungsprojekt zu Lernzwecken. Keine Verbindung zu Taito, Neverland oder Nintendo. *Lufia* ist eine Marke der jeweiligen Rechteinhaber. Bitte nicht nach ROMs fragen.
+Fan- und Forschungsprojekt zu Lernzwecken. Das Titelbild ist KI-generiert und stammt nicht aus dem Spiel. Keine Verbindung zu Taito, Neverland oder Nintendo. *Lufia* ist eine Marke der jeweiligen Rechteinhaber. Bitte nicht nach ROMs fragen.
 
 ## Lizenz
 

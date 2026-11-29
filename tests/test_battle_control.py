@@ -62,13 +62,15 @@ class BattleControlTests(unittest.TestCase):
         p = PTRS[self.member]
         return [x for x in self.b[p+0x96:p+0xBA] if x != 0xFF]
 
-    def make(self, danger=None, spells=None, **opts):
+    def make(self, danger=None, spells=None, fast=None, **opts):
         ctx = {'read8': lambda a: self.b[a], 'battle': lambda: self.in_battle,
                'frame': self.frame, 'emit': lambda k, d: self.events.append((k, d)),
                'ip_of': lambda ident: self.lua.table_from(self.ip[ident]) if ident in self.ip else None,
                'ip_value': lambda ip: {'attack_all': 45, 'attack_single': 20}.get(ip['class'], 0)}
         if danger is not None:
             ctx['battle_danger'] = lambda ids: danger
+        if fast is not None:
+            ctx['enemy_fast'] = lambda ids: fast
         if spells is not None:
             table = {k: self.lua.table_from(dict(v, id=k)) for k, v in spells.items()}
             ctx['spell_info'] = lambda ident: table.get(ident)
@@ -429,6 +431,16 @@ class BattleControlTests(unittest.TestCase):
         self.to_artea()
         self.assertEqual(self.ctl.turn(), 'acted', self.events)
         self.assertTrue(any(k == 'battle_plan' and 'allout=1' in d for k, d in self.events), self.events)
+        self.assertTrue(any(k == 'battle_action' and 'Aquata' in d for k, d in self.events))
+
+    def test_fast_group_gets_all_out_even_when_not_deadly(self):
+        # 29.11. Nutzer: Meuchler (1,8 Felder je Bewegung) galten nicht als toedlich -> Etage 37 verloren.
+        self.set_spells(3, [0x1A, 0x06, 0x07])
+        self.set_enemies([179, 179, 179])
+        self.make(danger=(0.20, 0), spells=self.SPELLS, fast=1.84)
+        put16(self.b, PTRS[3]+0x13, 15)
+        self.to_artea()
+        self.assertEqual(self.ctl.turn(), 'acted', self.events)
         self.assertTrue(any(k == 'battle_action' and 'Aquata' in d for k, d in self.events))
 
     def test_ordinary_group_gets_no_all_out_spell(self):

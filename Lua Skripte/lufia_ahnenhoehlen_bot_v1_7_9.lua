@@ -77,6 +77,11 @@ local CFG = {
     ATTACK_ROUND_WAIT = 180, -- laengere Kampfanimationen mit grosser Gruppe
     ATTACK_MAX_CYCLES = 100, -- lange Kaempfe/Ergebnisdialoge, nicht bestaetigte Runden
     ATTACK_RESULTS_HOLD_A = 90, -- Ergebnistexte / Level-up fortschalten
+    -- 29.11. [Nutzer]: nach dem Sieg A durchgehend halten (EP-/Level-up-Texte), loslassen, sobald die
+    -- Karte wieder Eingaben annimmt (vor dem naechsten Frame geprueft -> kein A auf der Karte).
+    -- Ersetzt fuer diesen Fall die fruehere Regel "kein langer A-Dauerdruck". Obergrenze in Frames.
+    RESULTS_HOLD_UNTIL_FIELD = true,
+    RESULTS_HOLD_MAX = 900,
     ATTACK_MAX_SAME_EDGE = 4, -- falls Gegner trotz Angriff nicht verschwindet
     -- Experimentelle Hypothese: einige 10-Reihen am oberen Raumrand sind betretbar.
     -- Jede Bewegung wird weiterhin im Emulator verifiziert und bei Blockade gesperrt.
@@ -1154,6 +1159,8 @@ local function attack_combat()
         end
     end
     local flee_tries=0
+    local seen_enemies=false   -- 29.11.: Ergebnisphase nur nach gesehenen lebenden Gegnern
+    state.results_phase=nil
     local function after_flee()
         state.flees_floor=(state.flees_floor or 0)+1
         state.just_fled=true
@@ -1183,6 +1190,12 @@ local function attack_combat()
         end
         for _=1,presses do
             if not battle() then break end
+            -- 29.11. Alle Gegner besiegt: Ergebnisphase -> A halten bis zur Karte (unten).
+            if CFG.RESULTS_HOLD_UNTIL_FIELD and state.battle_control and state.battle_control.enemies then
+                local oke,list=pcall(state.battle_control.enemies)
+                if oke and list and #list>0 then seen_enemies=true end
+                if oke and list and #list==0 and seen_enemies then state.results_phase=true;break end
+            end
             -- 15.11. Kampfcontroller: steht ein Befehlsrad offen, darf er Heilung auf alle,
             -- Zorn-Attacke oder Sog eingeben; sonst wie bisher ein einzelnes A.
             local acted=false
@@ -1211,7 +1224,7 @@ local function attack_combat()
                 idle(CFG.ATTACK_A_RELEASE_FRAMES)
             end
         end
-        if not battle() then break end
+        if not battle() or state.results_phase then break end
         wait_battle(CFG.ATTACK_ROUND_WAIT)
         if not battle() then break end
         if cycle==1 or cycle%5==0 then
@@ -1221,6 +1234,16 @@ local function attack_combat()
     end
     -- 26.11.: Kampfergebnis 7F:F8A2=2 (Flucht, US-Quelle; DE: Lauf 173118 result=2) -> als Flucht werten.
     if fleeing and not battle() and r(0x1F8A2)==2 then return after_flee() end
+    local results=state.results_phase;state.results_phase=nil
+    if results then
+        -- Ergebnisbildschirm: A halten, bis die Karte wieder Eingaben annimmt (vor jedem Frame pruefen).
+        local held=0
+        while held<CFG.RESULTS_HOLD_MAX and (battle() or field_input_blocked()) do
+            frame({A=true});held=held+1
+        end
+        frame({})
+        record_event('results_hold','frames='..held..';field='..((not battle() and not field_input_blocked()) and 1 or 0))
+    end
     battle_done(battle() and 'timeout' or 'end')
     if battle() then
         record_event('attack_timeout','cycles='..CFG.ATTACK_MAX_CYCLES)
@@ -1228,9 +1251,9 @@ local function attack_combat()
     end
     -- Level-Up / EP-Texte koennen nach dem Kampfmarker erscheinen.
     -- Kurzer A-Hold; anschließend Controller freigeben, damit kein A-Dauerfeuer
-    -- auf der Feldkarte Truhen oder Dialoge oeffnet.
-    hold({A=true},CFG.ATTACK_RESULTS_HOLD_A)
-    idle(25)
+    -- auf der Feldkarte Truhen oder Dialoge oeffnet. (29.11.: entfaellt nach dem Halten oben.)
+    if not results then hold({A=true},CFG.ATTACK_RESULTS_HOLD_A) end
+    idle(results and 4 or 25)
     ensure_not_dead('Kampfende')
     record_event('battle_end','attack;result_unverified'..ip_probe()..battle_flags())
     log('Kampfmarker beendet; A fuer Ergebnis/Level-Up gehalten. Sieg nicht separat verifiziert.')
@@ -2310,7 +2333,9 @@ if CFG.AUTO_BATTLE_CONTROL and CFG.COMBAT_MODE=='attack' then
             battle_danger=function(ids)
                 if not (state.blog and state.blog_module) then return nil,#ids end
                 return state.blog_module.group_danger(state.blog.memory,ids,CFG.DANGER_MIN_BATTLES)
-            end})
+            end,
+            -- 29.11. [Nutzer, Meuchler Etage 37]: schnelle Arten (Felder je Bewegung) -> alles raushauen.
+            enemy_fast=function(ids) return state.enemy_fast and state.enemy_fast(ids) or nil end})
     else log('Kampfcontroller nicht geladen: '..tostring(bc)) end
 end
 local equipment=equipment_module.new({read8=r,frame=frame,accessory_plan=accessory_plan,

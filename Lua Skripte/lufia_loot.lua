@@ -19,6 +19,7 @@ function M.value(o,c,v)
     else
         local auto=v.equipment_value and v.equipment_value(o,c.id)
         value=v.items[c.id] or auto or v.categories and v.categories[c.category] or v.unknown_item
+        if v.priority_items and v.priority_items[c.id] then value=math.max(value,v.priority_items[c.id]) end
         if c.id==2 and (o.inventory[2] or 0)<=3 then value=value+20 end
         local injured,fallen=false,false
         for _,p in ipairs(o.party) do

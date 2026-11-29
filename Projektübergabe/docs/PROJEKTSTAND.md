@@ -8,6 +8,18 @@
 
 > **Übergabehinweis:** Die Abschnitte 1–12 unten bewahren den Forschungsstand vom 07.11.2026 als historische Quelle. Bei Aussagen wie „aktuell“, „noch nicht programmiert“ oder „nächster Schritt“ dort gilt **der damalige Stand**. Der heutige technische Abgleich und die weitere Planung stehen in [RL_ARCHITEKTUR.md](RL_ARCHITEKTUR.md) und den verlinkten neueren Befunden. Frühere funktionierende Versionen als Referenz erhalten; Messung, US-Decomp-Hypothese und Strategieentwurf trennen.
 
+## Änderung vom 29.11.2026 (Nachtrag 58: A halten nach dem Sieg, Gotteshand, Helfer vs. Champion, Meuchler)
+
+**Deutsche Emulatorbefunde (Lauf 29.11. 11:08, bis Etage 37):** Niederlage gegen 3× Meuchler (Art 179): Gegner zuerst am Zug (`first=0DE7`), Gruppenschaden 0,996, nur eine eigene Zornattacke. Meuchler galten nicht als tödlich (erwarteter Verlust unter der Schwelle) → keine Flucht, kein allout. Feldheilung im Lauf: Helfer (1D) 48×, Champion 13× (Folge der Champion-Mindestbedarf-Regel: kleine Wunden fielen auf Helfer zurück). Nutzer: Maxim trägt zwei verfluchte Items (Stand in Slot 4 gespeichert, Fluchheiler-Test offen).
+**Änderungen (Nutzer):**
+- Nach dem Sieg (alle Gegner 0 KP, vorher lebende gesehen) hält der Bot A durchgehend, bis die Karte wieder Eingaben annimmt (vor jedem Frame geprüft, max. 900 Frames; `results_hold`). Ersetzt für diesen Fall die alte Regel „kein langer A-Dauerdruck“.
+- „Gotteshand“ (ID 0x2D, DE-ROM-Name, ROM-Wert 1): `priority_items` Wert 250 und in `late_items` → wird geöffnet statt Truhenplätze zu blockieren.
+- Beim Nachheilen kein Helfer, solange ein Lebender Champion kennt und bezahlen kann (2× Helfer = 20 MP vs. Champion 16 MP für alle).
+- `allout_fast`=1,5 in `lufia_battle_control`: gegen schnelle Arten (Tempo-Gedächtnis) alles raushauen, auch wenn sie nicht als tödlich gelten.
+**Vorschläge, noch offen (brauchen DE-Menüwege):** im Kampf Gefallene mit Helfer oder Heilsirup beleben (Heilsirup nur bei großem Vorrat oder für Maxim/Artea mit MP-Bedarf); auf niedrigen Etagen gegen Einzelgegner Sog für Maxim und Artea, Dekar und Guy blocken.
+**Offline:** 430 Tests OK (neu: allout gegen schnelle Arten, kein Helfer bei bezahlbarem Champion, Gotteshand). Sicherung: `local_audit/stand_vor_kampfende_gotteshand_20261129`.
+**GitHub:** Repository vorbereitet (README EN/DE, Titelbilder, zweisprachige Grafiken, MIT, Freigabeliste `.gitignore`); noch nicht hochgeladen.
+
 ## Änderung vom 29.11.2026 (Nachtrag 57: Fehler Speicherstand behoben)
 
 **Deutsche Emulatorbefunde (Lauf 28.11. 23:04, aus Endlos-Stand):** bis Etage 50; Ninja-Trupps auf Etage 45 und 46 ohne Flucht bekämpft (`flee_skipped reason=fast;tiles=1.82/1.80`) und überstanden. Protokoll endet 23:55 auf Etage 50 ohne Laufende (kein `episode_end`, kein Eintrag in `lauf_uebersicht.csv`) – Ursache offen (Emulator geschlossen?). **Kein Speicherstand auf Etage 40/50**: `checkpoint_maybe` griff auf `monitor_module` zu, das in der Datei erst weiter unten als lokale Variable definiert wird → Fehler, von `pcall` still verschluckt.
