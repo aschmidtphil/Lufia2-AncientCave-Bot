@@ -71,7 +71,9 @@ local CFG = {
     PREDICT_RELATIVE_ENEMIES = true, -- 29.11.: Muster 0x1E/0x0D - naechstes Feld aus dem eigenen Schritt
     -- 29.11. [Nutzer + ref.ancientcave.net]: Art -> gewuenschtes Drop-Item. Aquahydra (151, Etage 53-55) und
     -- Powerhydra (152, Etage 58-60) lassen Hydrastein 0x174 (+20 BEW) mit 7,5 % fallen.
-    HUNT_DROP_TARGETS = {[151]=0x174,[152]=0x174},
+    -- 30.11. [Video-Tafeln 31-40/71-80]: Garbost 84 -> Krebsstein 0x16E (Etage 35-37), Gorgone 177 ->
+    -- Gorgonstein 0x17F (72-84), wie Hydras -> Hydrastein.
+    HUNT_DROP_TARGETS = {[151]=0x174,[152]=0x174,[84]=0x16E,[177]=0x17F},
     REMEMBER_BATTLE_EDGES = true, -- fuehrt nach einer Flucht nicht wieder in dieselbe Begegnung
     MAX_REPEAT_ENCOUNTERS = 1, -- danach Kante fuer restliche Etage sperren
     -- EXPERIMENT: Bei Erstkontakt A statt Flucht. In BizHawk testen!
@@ -128,6 +130,7 @@ local CFG = {
     -- Der Episodenbetrieb laedt jeden zweiten Lauf den tiefsten Stand (lufia_rl_episoden.lua).
     -- 29.11. Testmodus (Speicherstand_testen.bat, LUFIA_SPEICHER_TEST=1): ab Etage 2 jede Etage,
     -- eigene Testdateien "...TestEtage<N>.State" - die echten Etage-Staende bleiben unberuehrt.
+    CHECKPOINT_ONLY_FROM_FLOOR1 = true, -- 30.11. [Nutzer]: nur Laeufe ab Etage 1 speichern Etagenstaende
     CHECKPOINT_FROM = (os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 2 or 40,
     CHECKPOINT_EVERY = (os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 1 or 10,
     CHECKPOINT_MIN_HP = 0.60,
@@ -208,6 +211,20 @@ local CFG = {
     CLEAR_HUNT_MAX_MOVES_TARGET = 70,
     CLEAR_HUNT_MAX_MOVES_FLOOR = 900,
     HUNT_FROM_BEHIND = true,
+    -- 29.11. [DE Testraum 203632]: Die Kontaktklasse nutzt Maxims Blick VOR dem letzten Schritt
+    -- (Abbiegen auf den Gegner = seitlich = hoechstens 3F). Gerader Anlauf: die letzten zwei Schritte in
+    -- dieselbe Richtung. Bis zum Testraum-Beleg aus (false); der Testraum schaltet es je Strategie.
+    HUNT_STRAIGHT = false,
+    -- 29.11. [Nutzer, DE-Aufnahme 220224: 6/6 Erstschlaege gegen Hydras]: "Lauern" fuer Muster 0B
+    -- (Sequenz 0-0-1: zwei unserer Aktionen steht der Gegner, bei der dritten geht er; R-Drehen zaehlt nicht).
+    -- Abstand >=2 halten, auf der Stelle schlagen; erst wenn er gerade gezogen hat und wir ihm mit hoechstens
+    -- 3 Aktionen (Schritte + Hineinlaufen) gerade in den Ruecken laufen koennen: los. Bis Testraum-Beleg aus.
+    HUNT_STALK = false,
+    -- 29.11. [Nutzer]: "wenn der Bot es oefter als 10 mal versucht hat oder laenger als zwei Minuten":
+    -- dann normal angreifen (gerader Anlauf, notfalls von der Seite). Versuch = ein beobachteter Zug des Ziels.
+    HUNT_STALK_MAX_TRIES = 30, -- [DE Testraum 231122]: 10 Zuege (~9 s) war zu knapp
+    HUNT_STALK_MAX_FRAMES = 7200, -- 2 Minuten bei 60 Bildern/s
+    HUNT_STRAIGHT_EXTRA = 6,   -- Umweg fuer den geraden Anlauf hoechstens so viele Schritte
     HUNT_BEHIND_EXTRA = 6,     -- Umweg zum Feld hinter dem Gegner hoechstens so viele Schritte
     -- 28.11. [Nutzer + Messung Lauf 113656: Jagd = 46 % der Schritte, 135 Zielwechsel/117 Kaempfe]:
     -- Solange ein Truhenziel besteht, normale Gegner nur "am Weg": Weg zum Gegner + Gegner->Truhe
@@ -270,7 +287,9 @@ local CFG = {
     -- Chaosbiene 78, Gruselfliege 79, Powerstachel 80, Panzerbiene 81, Ammonia 93, Piranos 94, Meuchler 179,
     -- Ninja 178, Glotzer 185, Goldgolem 149, Eisdrachen 156, Orky 154, Erzunhold 23.
     CAREFUL_SPECIES = {[35]=true,[26]=true,[78]=true,[79]=true,[80]=true,[81]=true,[93]=true,[94]=true,
-        [179]=true,[178]=true,[185]=true,[149]=true,[156]=true,[154]=true,[23]=true},
+        [179]=true,[178]=true,[185]=true,[149]=true,[156]=true,[154]=true,[23]=true,
+        -- 30.11. [Video-Tafel 71-80]: "Always back-attack Genies" -> Genies 14-17 nicht frontal (wie gefaehrlich).
+        [14]=true,[15]=true,[16]=true,[17]=true},
     DANGER_DEADLY_WIPES = 0.30,
     DEADLY_GUARD_LIMIT = 40,
     -- 26.11. [Nutzer, Lauf 134433 Etage 31]: Ein toedlicher Trupp stand im einzigen Gang; 14x Ausweichen,
@@ -329,12 +348,18 @@ local TESTRAUM=rawget(_G,'LUFIA_TESTRAUM')
 if type(TESTRAUM)~='table' then TESTRAUM=nil end
 if TESTRAUM then
     CFG.KEEP_RESULT_WINDOW=false;CFG.AUTO_HEAL=false;CFG.AUTO_EQUIP=false;CFG.AUTO_FORMATION=false
+    -- 29.11. [Nutzer]: keine Menueaktionen im Testraum (der Bot fuetterte zuerst die Kapselmonster).
+    CFG.AUTO_CAPSULE_FEED=false;CFG.AUTO_CURSE_LIFT=false;CFG.AUTO_CURE_POISON=false;CFG.AUTO_STAT_ITEMS=false
+    CFG.AUTO_HEAL_TILE=false;CFG.AUTO_ACCESSORIES=false;CFG.AUTO_MP_ITEMS=false;CFG.AUTO_FIELD_SPELLS=false
     CFG.CHECKPOINT_FROM=false;CFG.RUN_RECORD=false;CFG.AUTO_HUNT=true
     CFG.CLEAR_UNTIL_FLOOR=999;CFG.HUNT_UNTIL_FLOOR=999
     CFG.CLEAR_HUNT_MAX_MOVES_FLOOR=1e9;CFG.HUNT_MAX_MOVES_FLOOR=1e9;CFG.HUNT_CORE_MAX_MOVES_FLOOR=1e9
     CFG.CLEAR_HUNT_MAX_MOVES_TARGET=200;CFG.HUNT_BEHIND_EXTRA=12
     local st=TESTRAUM.strategy or 'direkt'
-    CFG.HUNT_FROM_BEHIND=(st=='hinten' or st=='hinten_schlagen')
+    CFG.HUNT_FROM_BEHIND=(st=='hinten' or st=='hinten_schlagen' or st=='gerade_hinten')
+    CFG.HUNT_STRAIGHT=(st=='gerade' or st=='gerade_hinten')
+    CFG.HUNT_STALK=(st=='lauern')
+    if st=='lauern' then CFG.HUNT_FROM_BEHIND=true;CFG.HUNT_STRAIGHT=true end
 end
 
 local W, H = 96, 84
@@ -841,6 +866,8 @@ end
 -- 28.11. Speicherstand in der Tiefe (siehe CHECKPOINT_*). Nur Eingaben-frei: savestate.save.
 local function checkpoint_maybe()
     if not CFG.CHECKPOINT_FROM or not savestate or not savestate.save then return end
+    -- 30.11. [Nutzer]: Etagenstaende nur aus Laeufen, die auf Etage 1 begannen (nicht ab Stand 60 -> 70).
+    if CFG.CHECKPOINT_ONLY_FROM_FLOOR1 and (state.start_dungeon_floor or 1)>1 then return end
     local df=state.start_dungeon_floor and state.start_dungeon_floor+state.floor-1
     if not df or df<CFG.CHECKPOINT_FROM or (df-CFG.CHECKPOINT_FROM)%CFG.CHECKPOINT_EVERY~=0 then return end
     state.checkpoints=state.checkpoints or {}
@@ -1445,11 +1472,15 @@ end
 -- 29.11. Testraum: Kampf nicht ausfechten. Warten, bis die Eroeffnung 7E:11E7 gesetzt ist (1/2/3),
 -- Ergebnis an den Testraum-Starter, der den Speicherstand neu laedt. Danach Jagdzustand frisch.
 local function testraum_reset()
-    state.hunt=nil;state.failures=0;state.edgefails={};state.blocked={};state.last_move_attempt=nil
+    state.attack_repeat={} -- 30.11.: Kaempfe an derselben Kante sind im Testraum (Neuladen) gewollt
+    state.hunt=nil;state.failures=0;state.edgefails={};state.blocked={};state.last_move_attempt=nil;state.phase=nil;state.stalk_logged=nil;state.stalk_n=0;state.stalk_slot=nil;state.stalk_gave_up=nil
     state.tr_target=nil;state.tr_how=nil;state.tr_pre=nil;state.tr_turn=nil;state.tr_idle=0;state.tr_miss=0
     state.battles=(state.battles or 0)+1 -- neuer Navigationskontext nach dem Neuladen
     local st=TESTRAUM.strategy or 'direkt'
-    CFG.HUNT_FROM_BEHIND=(st=='hinten' or st=='hinten_schlagen')
+    CFG.HUNT_FROM_BEHIND=(st=='hinten' or st=='hinten_schlagen' or st=='gerade_hinten')
+    CFG.HUNT_STRAIGHT=(st=='gerade' or st=='gerade_hinten')
+    CFG.HUNT_STALK=(st=='lauern')
+    if st=='lauern' then CFG.HUNT_FROM_BEHIND=true;CFG.HUNT_STRAIGHT=true end
     clear_soft_blocks()
     idle(2)
 end
@@ -1460,6 +1491,13 @@ local function testraum_contact()
         idle(1);opening=r(0x11E7)
     end
     local t=state.tr_target or {}
+    -- 29.11. [Nutzer: Hydras/Drachen 2x2]: Lage des Zielankers zu Maxim beim Kontakt + Groessenbyte
+    -- 7F:E216 -> welche Felder gehoeren zur Figur.
+    if t.slot then
+        local px,py=pos()
+        state.tr_pre=(state.tr_pre or '')..string.format(';rel=%d,%d;size=%02X;pblick=%d',
+            r(0x06BA+t.slot)-px,r(0x06E2+t.slot)-py,r(0x1E216+t.slot),r(0x0692))
+    end
     local info={opening=opening,contact=r(0x1F8A1),source=r(0x1F8A3),flags=battle_flags(),
         how=state.tr_how or 'unbekannt',pre=state.tr_pre or '',slot=t.slot,pattern=t.pattern,
         enemy_facing=t.facing,ids=t.ids,dir=t.dir,behind=t.behind,steps=t.steps,turn=state.tr_turn}
@@ -1742,6 +1780,7 @@ local function core_slots(o,field_encounters)
     end
     return out
 end
+local STALK_PATTERNS={[0x0B]=3} -- Muster -> Periode (Aktionen bis zum naechsten Zug)
 local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,field_encounters)
     if not CFG.AUTO_HUNT or not analysis or not analysis.path_to then return nil end
     local clear=CFG.CLEAR_UNTIL_FLOOR and dungeon_floor~=nil and dungeon_floor<=CFG.CLEAR_UNTIL_FLOOR
@@ -1791,6 +1830,37 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
         end
         return false
     end
+    -- Gerader Anlauf auf (ex,ey): Nachbarfeld a und Feld b davor in Richtung d; Weg nach b, dann d,d.
+    -- Steht Maxim schon auf a und blickt in d: nur noch der Schritt. only = nur diese Richtung.
+    local function straight_approach(ex,ey,only)
+        local me=r(0x0692)
+        local best
+        for _,d in ipairs(DIRS) do
+            if not only or (d.dx==only.dx and d.dy==only.dy) then
+                local ax,ay=ex-d.dx,ey-d.dy
+                local q
+                if ax==x and ay==y then
+                    if me==DIR_CODE[d.name] then q={d} end
+                elseif in_map_region(ax,ay) and analysis.path_to(ax,ay) then
+                    local bx2,by2=ax-d.dx,ay-d.dy
+                    local bp=(bx2==x and by2==y) and {} or analysis.path_to(bx2,by2)
+                    if bp and not touches_stairs(bp) then
+                        local cx,cy,bad=x,y,false
+                        for _,st in ipairs(bp) do
+                            cx,cy=cx+st.dx,cy+st.dy
+                            if (cx==ex and cy==ey) or (cx==ax and cy==ay) then bad=true;break end
+                        end
+                        if not bad then
+                            q={};for k,st in ipairs(bp) do q[k]=st end
+                            q[#q+1]=d;q[#q+1]=d
+                        end
+                    end
+                end
+                if q and (not best or #q<#best) then best=q end
+            end
+        end
+        return best
+    end
     for i=8,39 do
         local ex,ey=r(0x06BA+i),r(0x06E2+i)
         local core=cores[i]~=nil and core_ok
@@ -1807,6 +1877,8 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
             local farm=core and cores[i].farm and farm_ready(o)
             risky=(deadly and not farm) or (not core and dangerous) or false
         end
+        -- 29.11. Testraum mit Lauern: nur Gegner mit Lauer-Muster (sonst lief er zum Gegner weiter oben).
+        if TESTRAUM and CFG.HUNT_STALK and not STALK_PATTERNS[r(0x070A+i)] then risky=true end
         if (core or early) and not risky and r(0x0622+i)==0x00 and in_map_region(ex,ey) and (h.target~=i or h.target_moves<target_limit)
             and not (h.given_up and h.given_up[i]) then
             local p=analysis.path_to(ex,ey)
@@ -1873,10 +1945,19 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
                         end
                     end
                 end
+                -- 29.11. Gerader Anlauf (siehe HUNT_STRAIGHT); bei Jagd von hinten zuerst aus Blickrichtung.
+                if CFG.HUNT_STRAIGHT and not adjacent then
+                    local sp=f and CFG.HUNT_FROM_BEHIND and straight_approach(ex,ey,f) or nil
+                    if sp then choice.behind=true else sp=straight_approach(ex,ey,nil) end
+                    if sp and #sp<=#p+CFG.HUNT_STRAIGHT_EXTRA then choice.path=sp;choice.straight=true end
+                end
                 -- Cores vor normalen Gegnern, sonst der kuerzeste Weg (bisheriges Ziel mit Bonus).
                 local function eff(c) return #c.path-(c.slot==h.target and (CFG.HUNT_STICKY or 0) or 0) end
-                if not best or choice.core and not best.core
-                    or choice.core==best.core and eff(choice)<eff(best) then best=choice end
+                -- 29.11. Lauer-Modus: Gegner mit bekanntem Lauer-Muster (Hydras) vor allen anderen.
+                choice.stalkable=(CFG.HUNT_STALK and STALK_PATTERNS[r(0x070A+i)]~=nil) or nil
+                if not best or choice.stalkable and not best.stalkable
+                    or (choice.stalkable==best.stalkable) and (choice.core and not best.core
+                    or choice.core==best.core and eff(choice)<eff(best)) then best=choice end
             end
         end
     end
@@ -1887,6 +1968,499 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
     best.clear=clear or nil
     if h.target~=best.slot then h.target=best.slot;h.target_moves=0 end
     return best
+end
+-- 30.11. Zufall [US-Decomp system/random.c; DE Testraum 30.11.: 60 Bilder ohne Eingabe -> Zeiger unveraendert]:
+-- Tabelle 7E:0521 (55 Bytes), Zeiger 7E:0559; naechstes Byte = Tabelle[Zeiger+1], nach 0x36 Neufuellung
+-- (XOR mit Abstand 31/24). Zufall(n) = Byte*n/256. Laeuft nur bei Aktionen weiter -> vorhersagbar.
+-- [DE, Testraum 30.11., 6/6 sichtbare + 4/4 gesperrte Zuege]: Muster 0B waehlt die Richtung mit Zufall(4):
+-- 0 hoch, 1 runter, 2 links, 3 rechts; gesperrt -> nur Blick.
+local RNG_DIR={[0]={name='Up',dx=0,dy=-1},[1]={name='Down',dx=0,dy=1},[2]={name='Left',dx=-1,dy=0},[3]={name='Right',dx=1,dy=0}}
+local function rng_read()
+    local t={}
+    for k=0,54 do t[k]=r(0x0521+k) end
+    return t,r(0x0559)
+end
+-- Byte n Schritte nach dem Stand (t,idx); Tabelle wird kopiert, Neufuellung wie im Spiel.
+local function rng_peek(t,idx,n)
+    local c={};for k=0,54 do c[k]=t[k] end
+    local b
+    for _=1,n do
+        idx=idx+1
+        if idx>=0x37 then
+            for i=0,23 do c[i]=c[i]~c[i+31] end
+            for i=24,54 do c[i]=c[i]~c[i-24] end
+            idx=0
+        end
+        b=c[idx]
+    end
+    return b
+end
+local function rng_dir(t,idx,n)
+    local b=rng_peek(t,idx,n)
+    return b and RNG_DIR[math.floor(b*4/256)] or nil
+end
+-- 29.11. Gegnerphase: nach jeder Entscheidung Lage/Blick der Feldgegner mit dem letzten Stand vergleichen.
+-- since[slot] = unsere Aktionen seit seinem letzten Zug (Schritt oder Drehung); seen = Phase bekannt.
+local function phase_update()
+    local ph=state.phase
+    if not ph then ph={snap={},since={},seen={},act=state.act_n or 0};state.phase=ph end
+    local d=(state.act_n or 0)-ph.act
+    ph.act=state.act_n or 0
+    local rt,ridx=rng_read()
+    ph.delta=ph.delta or {};ph.kvote=ph.kvote or {}
+    local used=ph.rng_idx and (ridx-ph.rng_idx)%0x37 or nil
+    for i=8,39 do
+        if r(0x0622+i)==0x00 then
+            local sig=r(0x06BA+i)..','..r(0x06E2+i)..','..r(0x0692+i)
+            -- Verbrauch der letzten Aktion je Phase merken (nur bei genau einer Aktion).
+            if d==1 and used and ph.since[i] and STALK_PATTERNS[r(0x070A+i)] then
+                ph.delta[i]=ph.delta[i] or {};ph.delta[i][ph.since[i]]=used
+            end
+            -- 30.11. [DE Testraum F3]: ein Zug erscheint oft zweigeteilt - erst der Blick (nach unserer Aktion
+            -- sichtbar), die neue Lage erst nach der naechsten. Folgt auf eine reine Drehung (since<=1) ein
+            -- Schritt in genau diese Blickrichtung, ist das derselbe Zug: Phase nicht erneut auf 0 setzen.
+            local same_move=false
+            if ph.snap[i] and ph.snap[i]~=sig and ph.turned and ph.turned[i] and (ph.since[i] or 9)<=1 then
+                local ox,oy,of=ph.snap[i]:match('^(%d+),(%d+),(%d+)$')
+                local fd=FACING[r(0x0692+i)]
+                if ox and tonumber(of)==r(0x0692+i) and fd and r(0x06BA+i)-tonumber(ox)==fd.dx
+                    and r(0x06E2+i)-tonumber(oy)==fd.dy then same_move=true end
+            end
+            if same_move then
+                ph.turned[i]=nil
+                ph.since[i]=(ph.since[i] or 0)+d
+            elseif ph.snap[i] and ph.snap[i]~=sig then
+                ph.turned=ph.turned or {}
+                local ox,oy=ph.snap[i]:match('^(%d+),(%d+),')
+                ph.turned[i]=(ox and tonumber(ox)==r(0x06BA+i) and tonumber(oy)==r(0x06E2+i)) or nil
+                -- Kalibrieren: welches der in dieser Aktion verbrauchten Bytes erklaert die neue Blickrichtung?
+                if d==1 and used and ph.rng_t and STALK_PATTERNS[r(0x070A+i)] then
+                    local fnew=r(0x0692+i)
+                    for k=1,math.max(used,1) do
+                        local dd=rng_dir(ph.rng_t,ph.rng_idx,k)
+                        if dd and DIR_CODE[dd.name]==fnew then
+                            ph.kvote[i]=ph.kvote[i] or {};ph.kvote[i][k]=(ph.kvote[i][k] or 0)+1
+                            ph.klast=ph.klast or {};ph.klast[i]=k
+                        end
+                    end
+                end
+                ph.since[i]=0;ph.seen[i]=true
+            elseif ph.since[i] then
+                if d>=1 and ph.turned then ph.turned[i]=nil end -- Schritt kam nicht: gesperrt
+                ph.since[i]=ph.since[i]+d
+                -- 0-0-1 gegen Wand/Truhe ohne Blickwechsel: unsichtbarer Zug, Phase laeuft weiter.
+                if r(0x070A+i)==0x0B and ph.since[i]>=3 then ph.since[i]=ph.since[i]%3 end
+            else ph.since[i]=0 end
+            ph.snap[i]=sig
+            -- 30.11. [US-Decomp memory_map 7F:E3C6 "per-slot timer ... dispatches when it reaches zero";
+            -- DE Testraum F3]: zaehlt je unserer Aktion 2,1,0; bei 0 zieht er mit unserer naechsten Aktion -
+            -- egal ob Schritt oder Schlag. Aktionen zaehlen versagte bei gemischten Schritten/Schlaegen.
+            local per=STALK_PATTERNS[r(0x070A+i)]
+            local tm=r(0x1E3C6+i)
+            -- [DE Testraum F3 212244, Spur]: der Zug faellt in die Aktion, in der t von 1 auf 0 springt.
+            -- t=0: gerade gezogen (since 0), t=2: since 1, t=1: zieht mit der naechsten Aktion (since 2).
+            if per and tm<=per-1 then ph.since[i]=(per-tm)%per;ph.seen[i]=true end
+        else ph.snap[i]=nil;ph.since[i]=nil;ph.seen[i]=nil end
+    end
+    ph.rng_t,ph.rng_idx=rt,ridx
+end
+-- Vorhersage der naechsten Zugrichtung eines Lauer-Gegners. Versatz k = welches Byte seiner Zugaktion
+-- (kalibriert; ohne Beleg: das letzte Byte dieser Aktion, wie in der DE-Messung). Liefert dd,quelle.
+local function predict_dir(slot)
+    local ph=state.phase
+    if not ph or not ph.seen[slot] or not ph.since[slot] then return nil end
+    local since=ph.since[slot]
+    local dl=ph.delta and ph.delta[slot] or {}
+    local k
+    local votes=ph.kvote and ph.kvote[slot]
+    if votes then
+        local best
+        for kk,v in pairs(votes) do if not best or v>votes[best] then best=kk end end
+        k=best
+    end
+    k=k or dl[2] or 2
+    local t,idx=rng_read()
+    if since==2 then return rng_dir(t,idx,k),'k'..k end
+    if since==1 and dl[1] then return rng_dir(t,idx,dl[1]+k),'k'..k..'+'..dl[1] end
+    return nil
+end
+-- Plan gegen ein Lauer-Muster. Rueckgabe: 'go',Pfad (Ende = Hineinlaufen) | 'move',Pfad | 'swing' | nil.
+local function stalk_plan(analysis,x,y,slot)
+    -- 30.11. [Nutzer]: "Treppe blockieren, waehrend wir Gegner engagen" - der Bot lief beim Lauern auf die
+    -- Treppe und griff dann auf der naechsten Etage an. Kein Lauer-Weg endet auf oder fuehrt ueber die Treppe.
+    local sx0,sy0=stairs()
+    local function pto(cx,cy)
+        if cx==sx0 and cy==sy0 then return nil end
+        local q=analysis and analysis.path_to and analysis.path_to(cx,cy)
+        if not q then return nil end
+        local px,py=x,y
+        for _,st in ipairs(q) do
+            px,py=px+st.dx,py+st.dy
+            if px==sx0 and py==sy0 then return nil end
+        end
+        return q
+    end
+    local period=STALK_PATTERNS[r(0x070A+slot)]
+    if not period or not analysis or not analysis.path_to then return nil end
+    local ph=state.phase
+    local since=ph and ph.seen[slot] and ph.since[slot] or nil
+    local ax,ay=r(0x06BA+slot),r(0x06E2+slot)
+    -- 30.11. [DE Testraum F3]: Zug erscheint zweigeteilt (erst Blick, eine Aktion spaeter die Lage). Hat er
+    -- sich gerade gedreht und ist das Feld davor frei, rechnen wir ihn schon dort.
+    do
+        local tf=FACING[r(0x0692+slot)]
+        if tf and ph and ph.turned and ph.turned[slot] then
+            local wide=math.floor(r(0x1E216+slot)/2)%2==1
+            local free=true
+            local cells={{ax,ay}}
+            if wide then cells[2]={ax+1,ay} end
+            for _,t in ipairs(cells) do
+                local nx,ny=t[1]+tf.dx,t[2]+tf.dy
+                local inside=false
+                for _,u in ipairs(cells) do if u[1]==nx and u[2]==ny then inside=true end end
+                if not inside then
+                    local v=tile(nx,ny)
+                    if v==nil or not walk_tile(v) or grass_tile(v) then free=false end
+                    if CFG.EDGE_WALLS then
+                        local here=tile(t[1],t[2])
+                        if tf.dy==-1 and wall_top(here) or tf.dy==1 and wall_top(v)
+                            or tf.dx==-1 and wall_left(here) or tf.dx==1 and wall_left(v) then free=false end
+                    end
+                end
+            end
+            if free then ax,ay=ax+tf.dx,ay+tf.dy;state.stalk_pending=true else state.stalk_pending=nil end
+        else state.stalk_pending=nil end
+    end
+    -- [DE Aufnahme 220224]: Kontakt auch ueber das Feld rechts vom Anker (Groesse 7F:E216 Bit 1).
+    local foot={{ax,ay}}
+    if math.floor(r(0x1E216+slot)/2)%2==1 then foot[2]={ax+1,ay} end
+    local function infoot(cx,cy)
+        for _,t in ipairs(foot) do if t[1]==cx and t[2]==cy then return true end end
+        return false
+    end
+    local function dist(cx,cy)
+        local m=99
+        for _,t in ipairs(foot) do m=math.min(m,md(cx,cy,t[1],t[2])) end
+        return m
+    end
+    local function clean(q)
+        local cx,cy=x,y
+        for _,st in ipairs(q) do
+            cx,cy=cx+st.dx,cy+st.dy
+            if infoot(cx,cy) then return false end
+        end
+        return true
+    end
+    -- 29.11. [DE Testraum 223129 + US-Decomp field_actor_contact.c]: Steht ein Gegner direkt neben Maxim,
+    -- loest JEDE Aktion (Schritt in jede Richtung, Schlag, R-Drehen) den Kampf aus, mit Maxims bisherigem
+    -- Blick. Also nie neben ihn geraten - ausser mit dem letzten, geraden Schritt hinter ihn.
+    -- [Nutzer]: "so nah wie moeglich, aber so viel Abstand, dass wenn sie auf ihn zugeht, noch 1 Feld bleibt"
+    -- = Abstand 3 (2 freie Felder). Nach ihrem Zug: von 3 dahinter Schritt, Schritt, Taste (wie Aufnahme 220224).
+    -- 30.11. [DE Testraum F3: 2 Basilisken + Glotzer]: statt beim ersten anderen Gegner abzubrechen, jeden
+    -- anderen Feldgegner mit seiner Regel als Gefahr rechnen. Ein Feld ist unsicher, wenn er dort neben
+    -- Maxim stehen kann, bevor wir wieder handeln (daneben loest jede Aktion den Kampf aus).
+    -- 0B: zieht er nicht -> Abstand >=2; zieht er -> Vorhersage (neue Lage >=2) oder >=3.
+    -- 0x15 Glotzer (gleiche Zeile: 2 Schritte) / 0x14 Bueffel (gleiche Spalte): dort >=4, sonst >=3.
+    -- Andere Muster: >=3.
+    local others={}
+    for i=8,39 do
+        if i~=slot and r(0x0622+i)==0x00 then
+            local ex,ey=r(0x06BA+i),r(0x06E2+i)
+            if in_map_region(ex,ey) and md(x,y,ex,ey)<=10 then
+                local tfi=FACING[r(0x0692+i)]
+                if tfi and state.phase and state.phase.turned and state.phase.turned[i] then
+                    local v=tile(ex+tfi.dx,ey+tfi.dy)
+                    local here=tile(ex,ey)
+                    local edge=CFG.EDGE_WALLS and (tfi.dy==-1 and wall_top(here) or tfi.dy==1 and wall_top(v)
+                        or tfi.dx==-1 and wall_left(here) or tfi.dx==1 and wall_left(v))
+                    if v~=nil and walk_tile(v) and not grass_tile(v) and not edge then ex,ey=ex+tfi.dx,ey+tfi.dy end
+                end
+                local of={{ex,ey}}
+                if math.floor(r(0x1E216+i)/2)%2==1 then of[2]={ex+1,ey} end
+                local o={slot=i,foot=of,pat=r(0x070A+i)}
+                local ps=state.phase and state.phase.seen[i] and state.phase.since[i]
+                if STALK_PATTERNS[o.pat] and ps and ps<STALK_PATTERNS[o.pat]-1 then o.still=true
+                elseif STALK_PATTERNS[o.pat] and ps then
+                    local D=predict_dir(i)
+                    if D then
+                        o.next={}
+                        local blocked_o=false
+                        for _,t in ipairs(of) do
+                            local v=tile(t[1]+D.dx,t[2]+D.dy)
+                            if v==nil or not walk_tile(v) or grass_tile(v) then blocked_o=true end
+                        end
+                        for _,t in ipairs(of) do o.next[#o.next+1]=blocked_o and {t[1],t[2]} or {t[1]+D.dx,t[2]+D.dy} end
+                    end
+                end
+                others[#others+1]=o
+            end
+        end
+    end
+    local function fdist(of,cx,cy)
+        local m=99
+        for _,t in ipairs(of) do m=math.min(m,md(cx,cy,t[1],t[2])) end
+        return m
+    end
+    local function near_other(cx,cy)
+        for _,o in ipairs(others) do
+            local d=fdist(o.foot,cx,cy)
+            if d<=1 then return true end
+            if o.still then
+                -- steht beim naechsten Mal: nur daneben ist gefaehrlich (oben)
+            elseif o.next then
+                if fdist(o.next,cx,cy)<=1 then return true end
+            elseif o.pat==0x15 then
+                if (cy==o.foot[1][2] and d<4) or d<3 then return true end
+            elseif o.pat==0x14 then
+                local same=false
+                for _,t in ipairs(o.foot) do if t[1]==cx then same=true end end
+                if (same and d<4) or d<3 then return true end
+            elseif d<3 then return true end
+        end
+        return false
+    end
+    local f=FACING[r(0x0692+slot)]
+    local about=(since==nil) or since>=period-1 -- unsere naechste Aktion kann ihren Zug ausloesen
+    local function safe_path(q,last_ok)
+        -- Kein Feld des Weges neben/in dem Abdruck (ausser dem letzten, wenn last_ok); andere Gegner: nie
+        -- direkt daneben (genaue Gefahr prueft near_other fuer den ersten Schritt).
+        local cx,cy=x,y
+        for k,st in ipairs(q) do
+            cx,cy=cx+st.dx,cy+st.dy
+            local dc=dist(cx,cy)
+            if dc==0 then return false end
+            if dc==1 and not (last_ok and k==#q) then return false end
+            for i=8,39 do
+                if i~=slot and r(0x0622+i)==0x00 then
+                    local ex,ey=r(0x06BA+i),r(0x06E2+i)
+                    local w=math.floor(r(0x1E216+i)/2)%2==1
+                    if md(cx,cy,ex,ey)<=1 or (w and md(cx,cy,ex+1,ey)<=1) then return false end
+                end
+            end
+        end
+        return true
+    end
+    if since and f then
+        local budget=period-since
+        local d
+        for _,dd in ipairs(DIRS) do if dd.dx==f.dx and dd.dy==f.dy then d=dd end end
+        local best,best_back
+        for _,t in ipairs(foot) do
+            local bx,by=t[1]-f.dx,t[2]-f.dy -- Feld direkt hinter dem Kontaktfeld
+            if d and not infoot(bx,by) and in_map_region(bx,by) then
+                if bx==x and by==y and r(0x0692)==DIR_CODE[d.name] and budget>=1 then return 'go',{d} end
+                for back=1,budget-1 do
+                    local sx,sy=bx-back*f.dx,by-back*f.dy
+                    local ok=true
+                    for k=0,back-1 do
+                        local cx,cy=bx-k*f.dx,by-k*f.dy
+                        if not ((cx==x and cy==y) or pto(cx,cy)) then ok=false end
+                    end
+                    local q=ok and ((sx==x and sy==y) and {} or pto(sx,sy)) or nil
+                    local clear_go=true
+                    do
+                        local cx,cy=x,y
+                        local full_steps={}
+                        for _,st in ipairs(q or {}) do full_steps[#full_steps+1]=st end
+                        for _=1,back do full_steps[#full_steps+1]=d end
+                        for _,st in ipairs(full_steps) do
+                            cx,cy=cx+st.dx,cy+st.dy
+                            if near_other(cx,cy) then clear_go=false end
+                        end
+                    end
+                    if q and clear_go and #q+back+1<=budget and safe_path(q,false) then
+                        local full={};for k,st in ipairs(q) do full[k]=st end
+                        for _=1,back do full[#full+1]=d end
+                        full[#full+1]=d
+                        if not best or #full<#best or (#full==#best and back>best_back) then best=full;best_back=back end
+                    end
+                end
+            end
+        end
+        if best then return 'go',best end
+    end
+    local dn=dist(x,y)
+    if dn<=1 then return nil end -- schon daneben: jede Aktion loest den Kampf aus
+    local need=about and 3 or 2  -- Mindestabstand nach unserer Aktion
+    if near_other(x,y) then
+        -- 30.11.: hier kann uns ein anderer Gegner erreichen -> zuerst auf ein sicheres Nachbarfeld.
+        local best,bd
+        for _,dd in ipairs(DIRS) do
+            local nx,ny=x+dd.dx,y+dd.dy
+            if dist(nx,ny)>=need and not near_other(nx,ny) then
+                local q=pto(nx,ny)
+                if q and #q==1 and (not best or dist(nx,ny)<bd) then best,bd=q,dist(nx,ny) end
+            end
+        end
+        if best then
+            state.stalk_wait='ausweichen_anderer_gegner'
+            return 'move',best
+        end
+    end
+    -- 29.11. [DE Testraum 225847]: stur nach oben ausweichen trieb Maxim in die Ecke. Ziel beim Ausweichen
+    -- und Warten: das Feld 3 hinter ihrem Ruecken (W); um sie herum, nicht von ihr weg, Ecken meiden.
+    local wx,wy
+    -- 29.11. [Nutzer]: "Es kann nur klappen, wenn das Movement der Hydra blockiert ist": Dreht sie uns den
+    -- Ruecken zu, geht sie normal einen Schritt weg (Abstand 4 = zu weit). Nur wenn das Feld in dieser
+    -- Richtung fuer sie gesperrt ist (Wand, Truhe, Gras, Kantenwand), dreht sie sich bloss - Abstand bleibt 3,
+    -- Schritt-Schritt-Taste ist sicher. Wartefeld daher: 3 vor ihr auf einer Achse, deren Gegenseite gesperrt ist.
+    local function hydra_blocked(cx,cy) -- Feld fuer den Gegner nicht betretbar
+        local v=tile(cx,cy)
+        return v==nil or not walk_tile(v) or grass_tile(v)
+    end
+    local function move_blocked(dd)
+        for _,t in ipairs(foot) do
+            local nx,ny=t[1]+dd.dx,t[2]+dd.dy
+            if not infoot(nx,ny) then
+                if hydra_blocked(nx,ny) then return true end
+                if CFG.EDGE_WALLS then
+                    local here,there=tile(t[1],t[2]),tile(nx,ny)
+                    if dd.dy==-1 and wall_top(here) or dd.dy==1 and wall_top(there)
+                        or dd.dx==-1 and wall_left(here) or dd.dx==1 and wall_left(there) then return true end
+                end
+            end
+        end
+        return false
+    end
+    local function wait_tile(dd)
+        -- Hinterste Haelfte gegen dd; bei Gleichstand die naehere zu Maxim.
+        local best,bv
+        for _,t in ipairs(foot) do
+            local v=-(t[1]*dd.dx+t[2]*dd.dy)
+            local cx,cy=t[1]-3*dd.dx,t[2]-3*dd.dy
+            if in_map_region(cx,cy) and (not best or v>bv or v==bv and md(x,y,cx,cy)<md(x,y,best[1],best[2])) then
+                best,bv={cx,cy},v
+            end
+        end
+        return best
+    end
+    local wsrc='blick'
+    -- 30.11. Vorhersage: kennt der Bot ihre naechste Richtung D, ist das Zielfeld 3 hinter ihrer neuen Lage
+    -- (gesperrt: Lage bleibt, nur Blick D). Erreichbar bis zu ihrem Zug und sicher -> dorthin.
+    if since and since>=1 then
+        local D,src=predict_dir(slot)
+        if D then
+            local left=period-since -- unsere Aktionen bis einschliesslich der, in der sie zieht
+            local blocked=move_blocked(D)
+            local nfoot={}
+            for _,t in ipairs(foot) do nfoot[#nfoot+1]=blocked and {t[1],t[2]} or {t[1]+D.dx,t[2]+D.dy} end
+            local function ndist(cx,cy)
+                local m=99
+                for _,t in ipairs(nfoot) do m=math.min(m,md(cx,cy,t[1],t[2])) end
+                return m
+            end
+            local rear,rv
+            for _,t in ipairs(nfoot) do
+                local v=-(t[1]*D.dx+t[2]*D.dy)
+                if not rear or v>rv then rear,rv=t,v end
+            end
+            local tx,ty=rear[1]-3*D.dx,rear[2]-3*D.dy
+            state.stalk_predict=string.format('%s,%s,%s',D.name,blocked and 'gesperrt' or 'frei',src)
+            if in_map_region(tx,ty) and not near_other(tx,ty) and ndist(tx,ty)>=3 then
+                local q=(tx==x and ty==y) and {} or pto(tx,ty)
+                if q and #q<=left then
+                    -- Sicherheit: kein Zwischenfeld neben ihrer jetzigen Lage, Ziel nicht neben der neuen.
+                    local cx,cy,ok=x,y,true
+                    for kk,st in ipairs(q) do
+                        cx,cy=cx+st.dx,cy+st.dy
+                        if dist(cx,cy)<=1 or (kk==#q and ndist(cx,cy)<=1) then ok=false end
+                    end
+                    if ok then
+                        state.stalk_wait=string.format('%d,%d,vorhersage_%s',tx-x,ty-y,D.name)
+                        if #q==0 then return 'swing' end
+                        return 'move',q
+                    end
+                end
+            end
+            -- Zieht sie auf uns zu: Abstand nach ihrem Zug >= 2 sicherstellen.
+            if ndist(x,y)<=1 then
+                for _,dd in ipairs(DIRS) do
+                    local nx,ny=x+dd.dx,y+dd.dy
+                    if dist(nx,ny)>=2 and ndist(nx,ny)>=2 and not near_other(nx,ny) then
+                        local q=pto(nx,ny)
+                        if q and #q==1 then return 'move',q end
+                    end
+                end
+            end
+        end
+    end
+    for _,dd in ipairs(DIRS) do
+        if move_blocked(dd) then
+            local w=wait_tile(dd)
+            if w and dist(w[1],w[2])>=3 and not near_other(w[1],w[2])
+                and ((w[1]==x and w[2]==y) or pto(w[1],w[2]))
+                and (not wx or md(x,y,w[1],w[2])<md(x,y,wx,wy)) then
+                wx,wy,wsrc=w[1],w[2],'sperre_'..dd.name
+            end
+        end
+    end
+    if not wx and f then
+        -- Keine gesperrte Seite erreichbar: wie bisher 3 hinter dem aktuellen Blick.
+        local w=wait_tile(f)
+        if w then wx,wy=w[1],w[2] end
+    end
+    state.stalk_wait=wx and string.format('%d,%d,%s',wx-x,wy-y,wsrc) or nil
+    local function free_around(cx,cy)
+        local n=0
+        for _,dd in ipairs(DIRS) do if pto(cx+dd.dx,cy+dd.dy) then n=n+1 end end
+        return n
+    end
+    local function step_toward_w(require_closer)
+        local best,bscore
+        for _,dd in ipairs(DIRS) do
+            local nx,ny=x+dd.dx,y+dd.dy
+            if dist(nx,ny)>=need and not near_other(nx,ny) then
+                local q=pto(nx,ny)
+                if q and #q==1 then
+                    local score=(wx and md(nx,ny,wx,wy) or 0)*10-free_around(nx,ny)
+                    local closer=not wx or md(nx,ny,wx,wy)<md(x,y,wx,wy)
+                    if (closer or not require_closer) and (not best or score<bscore) then best,bscore=q,score end
+                end
+            end
+        end
+        return best
+    end
+    if dn<need then
+        -- Zu nah fuer ihren naechsten Zug: einen Schritt auf Abstand >= need, Richtung W.
+        local q=step_toward_w(false)
+        if q then return 'move',q end
+        return 'swing'
+    end
+    if dn<=3 then
+        -- [Nutzer]: auf Abstand schlagen. Nur direkt nach ihrem Zug (2 sichere Aktionen) Richtung W ruecken,
+        -- und nur auf Abstand 3 (dann muss vor ihrem naechsten Zug nicht wieder zurueckgewichen werden).
+        if since==0 and wx and not (x==wx and y==wy) then
+            local keep=need;need=3
+            local q=step_toward_w(true)
+            need=keep
+            if q then return 'move',q end
+        end
+        return 'swing'
+    end
+    -- Weiter weg: zuerst direkt Richtung Wartefeld W (gesperrte Seite), sonst Abstand 3 irgendwo.
+    if wx then
+        local q=pto(wx,wy)
+        if q and #q>0 and safe_path(q,false) then
+            local nx,ny=x+q[1].dx,y+q[1].dy
+            if dist(nx,ny)>=need then return 'move',q end
+        end
+    end
+    -- Weiter weg: einen Schritt naeher, Ziel Abstand 3; der Schritt endet nie unter dem Mindestabstand.
+    local best
+    for _,t in ipairs(foot) do
+        for ox=-3,3 do for oy=-3,3 do
+            local cx,cy=t[1]+ox,t[2]+oy
+            if dist(cx,cy)==3 and in_map_region(cx,cy) and not near_other(cx,cy) then
+                local q=pto(cx,cy)
+                if q and #q>0 and safe_path(q,false) then
+                    local nx,ny=x+q[1].dx,y+q[1].dy
+                    if dist(nx,ny)>=need and (not best or #q<#best) then best=q end
+                end
+            end
+        end end
+    end
+    if best then return 'move',best end
+    return 'swing'
 end
 local function heal_tile_needed()
     local hp,mx,low=party_hp()
@@ -2520,6 +3094,12 @@ loot_values.capsule_food=function(o,id)
     local f=state.capsule_food(id)
     return f~=nil and f.tier~=nil and f.tier>=(cap.craving or 0) and state.capsule_bars(cap.form,f.tier,false)>0
 end
+-- 30.11. Ring-Erkennung fuer die Truhenwahl (Platz 5 laut ROM-Itemdaten).
+loot_values.is_ring=function(id)
+    local items=item_records()
+    local it=items and items[id]
+    return it~=nil and it.slot==item_data_module.RING_SLOT
+end
 local valuation=loot_values.equipment_valuation
 local valuation_ip=valuation and {values=valuation.ip_class_values,weight=valuation.ip_weight}
 if valuation and valuation.enabled then
@@ -2688,7 +3268,9 @@ local function finalize(reason)
     local text,success=friendly_end(reason)
     local counts=state.run_counts or {}
     local previous=state.best_floor
-    local record=floor~=nil and (previous==nil or floor>previous)
+    -- 30.11. [Nutzer]: Rekord nur, wenn der Lauf auf Etage 1 begann (60 -> 68 zaehlt nicht, 1 -> 68 schon).
+    local from1=(state.start_dungeon_floor or 1)<=1
+    local record=from1 and floor~=nil and (previous==nil or floor>previous)
     state.final={floor=floor,observed=state.floor,reason=text,success=success or false,record=record,
         previous_best=previous,seconds=os.time()-(state.run_started or os.time()),
         battles=state.battles or 0,chests=counts.chest_opened or 0}
@@ -2909,6 +3491,7 @@ local function swing_once()
     local before=record_enemies()
     hold({B=true},CFG.GRASS_B_FRAMES)
     idle(CFG.GRASS_WAIT_FRAMES)
+    state.act_n=(state.act_n or 0)+1
     return record_enemies()~=before,before~=''
 end
 local cleaned=false
@@ -3360,8 +3943,46 @@ while state.actions < CFG.MAX_ACTIONS
             state.loot.ranks=ranks
             if TESTRAUM then loot_choice=nil end
             state.loot.last_chests=o.chests;state.loot.last_floor=state.floor
+            phase_update()
             hunt_choice=timed('jagd',choose_hunt,o,analysis,loot_choice,x,y,o.loot_floor,old_sig..':'..state.floor,
                 monitor_module.core.field_encounters)
+            if hunt_choice and CFG.HUNT_STALK and not hunt_choice.adjacent then
+                local sl=hunt_choice.slot
+                if state.stalk_slot~=sl then
+                    state.stalk_slot=sl;state.stalk_n=0;state.stalk_tries=0;state.stalk_f0=emu.framecount();state.stalk_prev=nil
+                end
+                local since=state.phase and state.phase.seen[sl] and state.phase.since[sl]
+                if since==0 and state.stalk_prev~=0 then state.stalk_tries=(state.stalk_tries or 0)+1 end
+                state.stalk_prev=since
+                local over=(state.stalk_tries or 0)>CFG.HUNT_STALK_MAX_TRIES
+                    or emu.framecount()-(state.stalk_f0 or emu.framecount())>CFG.HUNT_STALK_MAX_FRAMES
+                if over and not state.stalk_gave_up then
+                    state.stalk_gave_up=sl
+                    record_event('stalk_giveup',string.format('slot=%d;tries=%d;frames=%d',sl,state.stalk_tries or 0,
+                        emu.framecount()-(state.stalk_f0 or 0)))
+                end
+                local mode,sp
+                state.stalk_predict=nil
+                if not over then mode,sp=stalk_plan(analysis,x,y,sl) end
+                if mode and mode~='go' then state.stalk_n=(state.stalk_n or 0)+1 end
+                if mode then
+                    hunt_choice.stalk=mode
+                    if sp then
+                        hunt_choice.path=sp
+                        if mode=='go' then
+                            local cx,cy=x,y
+                            for _,st in ipairs(sp) do cx,cy=cx+st.dx,cy+st.dy end
+                            hunt_choice.tx,hunt_choice.ty=cx,cy;hunt_choice.behind=true
+                        end
+                    end
+                    if state.stalk_logged~=mode..':'..hunt_choice.slot then
+                        state.stalk_logged=mode..':'..hunt_choice.slot
+                        record_event('stalk',string.format('mode=%s;slot=%d;since=%s;steps=%d;wait=%s',mode,hunt_choice.slot,
+                            tostring(state.phase and state.phase.seen[hunt_choice.slot] and state.phase.since[hunt_choice.slot]),sp and #sp or 0,
+                            tostring(state.stalk_wait))..';vorhersage='..tostring(state.stalk_predict))
+                    end
+                end
+            end
             -- 19.11. Knapp-Regel nur fuer das Riskante [Nutzer: Kloetze ungefaehrlich, viel EXP;
             -- Truhen sind ohne Heilmittel die einzige Nachschubquelle]. Lauf 142606 Etage 11-13:
             -- die alte Fassung sperrte alle Truhen und zwei Kloetze.
@@ -3508,11 +4129,32 @@ while state.actions < CFG.MAX_ACTIONS
                 end
                 goto next_decision
             end
+            if hunt_choice and hunt_choice.stalk=='swing' and not heal_choice and not loot_choice then
+                swing_once()
+                if battle() then resolve_battle();ensure_not_dead('Kampfende');state.failures=0 end
+                goto next_decision
+            end
+            -- 29.11. [DE Testraum 232133]: Abstandhalten ist gewolltes Hin und Her; der Schleifenschutz pausierte
+            -- dann die Jagd. Lauer-Schritte (Abstand/Wartefeld) daher direkt, ein Schritt je Entscheidung.
+            if hunt_choice and hunt_choice.stalk=='move' and hunt_choice.path and hunt_choice.path[1]
+                and not heal_choice and not loot_choice then
+                local sd=hunt_choice.path[1]
+                local res=do_move(sd,gx,gy)
+                state.actions=state.actions+1
+                if res=='moved' or res=='battle' then state.act_n=(state.act_n or 0)+1 end
+                -- 30.11. [DE Testraum F3]: Gegnerzuege stehen erst einige Bilder nach unserem Schritt im RAM;
+                -- zu frueh gelesen verrutschte die Phase um eine Aktion. Wie nach dem Schlag kurz warten.
+                if res=='moved' and not battle() then idle(CFG.GRASS_WAIT_FRAMES) end
+                record_event('move',sd.name)
+                if res=='battle' or battle() then resolve_battle();ensure_not_dead('Kampfende');state.failures=0 end
+                goto next_decision
+            end
             local goal=heal_choice and {kind='heal',x=heal_choice.x,y=heal_choice.y,key=heal_choice.key}
                 or loot_choice and {kind='chest',index=loot_choice.chest.index,
                 x=loot_choice.chest.x,y=loot_choice.chest.y,raw=loot_choice.chest.raw}
                 or hunt_choice and {kind='hunt',slot=hunt_choice.slot,x=hunt_choice.x,y=hunt_choice.y,
-                behind=hunt_choice.behind,core=hunt_choice.core,clear=hunt_choice.clear}
+                behind=hunt_choice.behind,core=hunt_choice.core,clear=hunt_choice.clear,
+                tx=hunt_choice.tx,ty=hunt_choice.ty}
                 or {kind='stairs',x=gx,y=gy,unknown20=state.last_plan_unknown,safety=state.safety_mode}
             local context=old_sig..':'..state.floor..':'..r(0x1E696)..':'..r(0x1E733)
                 ..':'..state.battles..':'..state.input_epoch
@@ -3615,7 +4257,10 @@ while state.actions < CFG.MAX_ACTIONS
             -- 29.11. Testraum: letzter Schritt in den Zielgegner. Ziel merken; bei den Schlag-Strategien
             -- erst mit R+Richtung zum Gegner drehen (Nutzer: kostet keinen Zug; hier gemessen) und mit B
             -- zuschlagen statt hineinzulaufen.
-            if TESTRAUM and goal.kind=='hunt' and x+dir.dx==goal.x and y+dir.dy==goal.y then
+            -- 30.11.: Ziel bei jedem Jagdschritt merken (vorweggenommene Zuege: letzter Schritt passt nicht immer
+            -- genau auf goal.tx); die Schlag-Strategie bleibt an den letzten Schritt gebunden.
+            local last_step=x+dir.dx==(goal.tx or goal.x) and y+dir.dy==(goal.ty or goal.y)
+            if TESTRAUM and goal.kind=='hunt' then
                 local slot=goal.slot
                 local ids={}
                 local actor=r(0x05FA+slot)
@@ -3629,7 +4274,7 @@ while state.actions < CFG.MAX_ACTIONS
                     dir=dir.name,behind=goal.behind,steps=state.hunt and state.hunt.target_moves}
                 state.tr_how='schritt'
                 local st=TESTRAUM.strategy or 'direkt'
-                if (st=='schlagen' or st=='hinten_schlagen') and (state.tr_miss or 0)<3 then
+                if last_step and (st=='schlagen' or st=='hinten_schlagen') and (state.tr_miss or 0)<3 then
                     local code=DIR_CODE[dir.name]
                     if r(0x0692)~=code then
                         local was=r(0x0692)
@@ -3662,6 +4307,7 @@ while state.actions < CFG.MAX_ACTIONS
             local pre_facing=contact_facing()
             if TESTRAUM then state.tr_pre=pre_facing end
             local result=do_move(dir,gx,gy)
+            if result=='moved' or result=='battle' then state.act_n=(state.act_n or 0)+1 end
             state.actions=state.actions+1
             if goal.kind=='hunt' and state.hunt then
                 state.hunt.moves=state.hunt.moves+1;state.hunt.target_moves=state.hunt.target_moves+1

@@ -28,8 +28,16 @@ return {
         overrides={[0x054]={first=100,duplicate=2}}, -- Dekarschwert (Nutzerwunsch)
     },
     injured_heal_bonus=60,fallen_revive_bonus=100,
+    -- 29.11. [Nutzer]: Heilitems mit festen KP lohnen spaeter kaum (Hi-Potion ~90 KP gegen >1000 KP
+    -- Gruppe; Risiko fuer ein Item, das einen um 90 heilt). Wert (und Verletzten-Bonus) bis 'full'
+    -- voll, bis 'zero' linear auf 0 - dann faellt die Truhe unter min_value. [Strategie, anpassbar]
+    heal_item_floor={[0x002]={full=8,zero=25},[0x003]={full=15,zero=40},[0x004]={full=35,zero=75}},
     -- 29.11.: Abaddon (0x20, Finisher) und Furie (0x14, +ANG) fuer den Endgegner.
     spells={[0x19]=90,[0x1A]=110,[0x1B]=125,[0x1D]=160,[0x1E]=140,[0x20]=400,[0x14]=150},
+    -- 30.11. [Video-Tafel 1-10]: "offensive spell (for cores)": Angriffszauber (Schock..Frostfee, 0x00-0x0B)
+    -- bekommen diesen Bonus, solange niemand in der Gruppe einen kennt.
+    attack_spells={0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B},
+    first_attack_spell_bonus=120,
     -- Missing field recovery spells remain goals even during late descent.
     priority_spells={[0x19]=3,[0x1A]=8,[0x1D]=10,[0x1E]=30}, -- MP costs, US records
     priority_spell_bonus=220,priority_spell_detour=160,
@@ -66,10 +74,17 @@ return {
     -- Ab priority_item_min gelten Prioritaets-Umweg/-Bonus wie bei fehlenden Heilzaubern.
     -- 29.11. [Nutzer + Speedrun-Blatt]: Todesschwert (Maxim, langsam, hinderlich im Endkampf) nur 400.
     priority_items={[0x2D]=250,[0x045]=400,[0x07D]=1000,[0x092]=1000,[0x02C]=1000,
-        [0x066]=400,[0x067]=400,[0x06B]=400,[0x06C]=400,[0x06D]=400,[0x16E]=400,[0x174]=400,[0x17F]=400},
+        [0x066]=400,[0x067]=400,[0x06B]=400,[0x06C]=400,[0x06D]=400,[0x16E]=400,[0x174]=400,[0x17F]=400,
+        -- 30.11. [Video-Tafeln 11-30]: empfohlene Waffen (EN-Namen aus Items.py, IDs = ROM-Reihenfolge):
+        -- Silvo rapier 0x052 (13+), Burn sword 0x053 (15+), Red saber 0x05B (21+), Silver sword 0x061 (29+),
+        -- Crystal wand 0x084 (24+). Hoher Wert, aber unter priority_item_min (kein Sonder-Umweg).
+        [0x052]=150,[0x053]=150,[0x05B]=150,[0x061]=150,[0x084]=150},
     priority_once={[0x045]=true,[0x07D]=true,[0x092]=true,
-        [0x066]=true,[0x067]=true,[0x06B]=true,[0x06C]=true,[0x06D]=true,[0x16E]=true,[0x174]=true,[0x17F]=true},
+        [0x066]=true,[0x067]=true,[0x06B]=true,[0x06C]=true,[0x06D]=true,[0x16E]=true,[0x174]=true,[0x17F]=true,
+        [0x052]=true,[0x053]=true,[0x05B]=true,[0x061]=true,[0x084]=true},
     priority_item_min=400,
+    -- 30.11. [Nutzer]: Ringe auch auf den gesperrten ersten Etagen einsammeln (Platz aus den ROM-Itemdaten).
+    early_rings=true,
     -- skip_until_floor (Etage 1..n keine gewoehnlichen Truhen) setzt der Bot aus CFG.CHEST_SKIP_UNTIL_FLOOR.
     -- Truhe am Weg zuerst, wenn sie den Weg zum Ziel um hoechstens so viele Schritte verlaengert.
     pickup_max_extra=6,

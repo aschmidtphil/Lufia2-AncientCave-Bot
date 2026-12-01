@@ -72,7 +72,7 @@ local CFG={
     STATS_FILE='../Lufia_RAM_Lab/endlos_bilanz.csv',
     -- 28.11. [Nutzer]: jeder zweite Lauf startet vom tiefsten Speicherstand (Etage 40, 50, ...; der Bot
     -- speichert sie, CHECKPOINT_* in der Bot-Datei). Unbegrenzt oft. false = aus.
-    CHECKPOINT_EVERY_OTHER=true,
+    CHECKPOINT_EVERY_OTHER=false, -- 30.11. [Nutzer]: "starte ab Etage 1" (vorher true)
     CHECKPOINT_PREFIX=((os and os.getenv and os.getenv('USERPROFILE')) or '.')
         ..'\\Desktop\\BizHawk\\SNES\\State\\Lufia (Germany).'..((os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 'TestEtage' or 'Etage'),
     CHECKPOINT_FLOORS=(os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and {2,3,4,5,6,7,8,9,10} or {40,50,60,70,80,90,100},

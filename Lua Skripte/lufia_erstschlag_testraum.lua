@@ -32,14 +32,28 @@ local STATE_DIR=HOME..'\\Desktop\\BizHawk\\SNES\\State\\'
 local CFG={
     BOT_FILE='lufia_ahnenhoehlen_bot_v1_7_9.lua',
     -- Vorlagen (vom Episodenbetrieb gespeichert); beim Start kopiert.
-    STATES={{name='etage60',file=STATE_DIR..'Lufia (Germany).Etage60.State'},
-            {name='etage50',file=STATE_DIR..'Lufia (Germany).Etage50.State'},
-            {name='etage40',file=STATE_DIR..'Lufia (Germany).Etage40.State'}},
+    -- 29.11. [Nutzer]: Etage 50 raus (Art 120/Muster 24 teleportiert sich weg); Schnellspeicher F5/F6 mit
+    -- vielen Gegnern dazu; Etage 60 = Hydras (151/152).
+    -- 30.11. [Nutzer]: F2 = Raum mit einem Drachen (Muster wie Hydra, aber 2x2).
+    -- 30.11. [Nutzer]: F3 = 2 Basilisken (Muster wie Hydra) + 3 Glotzer (EnemyY=PlayerY -> 2 Schritte) hinter einem Busch.
+    STATES={{name='f3',file=STATE_DIR..'Lufia (Germany).Snes9x.QuickSave3.State'},
+            {name='f2',file=STATE_DIR..'Lufia (Germany).Snes9x.QuickSave2.State'},
+            {name='etage60',file=STATE_DIR..'Lufia (Germany).Etage60.State'},
+            -- f5 [Nutzer 29.11.]: neu im Raum gespeichert (viele Gegner).
+            {name='f5',file=STATE_DIR..'Lufia (Germany).Snes9x.QuickSave5.State'},
+            {name='f6',file=STATE_DIR..'Lufia (Germany).Snes9x.QuickSave6.State'}},
     TRIALS_PER_STATE=(os and os.getenv and tonumber(os.getenv('LUFIA_TESTRAUM_VERSUCHE') or '')) or 120,
-    STRATEGIES={'direkt','hinten','schlagen','hinten_schlagen'},
+    -- 29.11. 2. Fassung: R-Drehen neben dem Gegner loest sofort den Kontakt aus (9/9, Blick unveraendert);
+    -- hinten_schlagen raus, gerader Anlauf (letzte zwei Schritte gleich) dazu.
+    -- 29.11. 3. Fassung: 'lauern' (Nutzer-Ablauf gegen 0-0-1, Aufnahme 220224) gegen die Besten bisher.
+    -- [Nutzer]: Ziel = Hydra-Stand laden und 100 % Erstschlag. Fuer die Messung nur 'lauern'.
+    STRATEGIES={'lauern'},
     SCORE={[1]=5,[3]=-1,[2]=-10},
     STEP_COST=0.05,
-    PRE_SWINGS={0,4},
+    PRE_SWINGS={3,7},
+    -- 30.11. [Nutzer]: "nach 0-18 Schlaegen" - Zufallsstart nur aus Schlaegen auf der Stelle.
+    RANDOM_ACTIONS={0,0},    -- 30.11. [Nutzer]: Zufallsschlaege am Anfang wieder weg (vorher 0-18)
+    RANDOM_SWINGS_ONLY=true,   -- 29.11. [Nutzer]: danach 1-20 Zufallsaktionen (Schritte/Schlaege)        -- 29.11. 2. Fassung: mehr Schlaege = Mustermessung je Gegner (Spur je Aktion)
     PRE_PAUSE={20,80},
     UCB_C=4.0,
     IDLE_LIMIT=25,           -- so viele Leerschlaege ohne erreichbaren Gegner, dann neu laden
@@ -66,6 +80,15 @@ pcall(os.execute,'mkdir "'..legacy_path((CFG.OUT_DIR..'states'):gsub('/','\\')).
 pcall(os.execute,'mkdir "'..(CFG.OUT_DIR..'states'):gsub('/','\\')..'" 2>nul')
 
 -- Vorlagen kopieren (binaer). Fehlende Vorlagen werden uebersprungen.
+-- 30.11.: Auswahl per Umgebung, z. B. LUFIA_TESTRAUM_STAENDE=f2,etage60
+do
+    local want=os and os.getenv and os.getenv('LUFIA_TESTRAUM_STAENDE')
+    if want and want~='' then
+        local keep={}
+        for _,s in ipairs(CFG.STATES) do if (','..want..','):find(','..s.name..',',1,true) then keep[#keep+1]=s end end
+        if #keep>0 then CFG.STATES=keep end
+    end
+end
 local states={}
 for _,s in ipairs(CFG.STATES) do
     local src=open_file(s.file,'rb')
@@ -142,9 +165,164 @@ local function write_summary()
     f:write('\nKontaktklasse 7F:F8A1 > Eroeffnung 7E:11E7 (Decomp: 7F->1, 3F->1/3, BF->2/3, 80->2, sonst 3):\n')
     keys={};for k in pairs(T.by_contact) do keys[#keys+1]=k end;table.sort(keys)
     for _,k in ipairs(keys) do f:write(string.format('  %s  %d\n',k,T.by_contact[k])) end
-    f:write(string.format('\nDrehen mit R: %d Versuche, %d ohne Schritt richtig gedreht. Schlag verfehlt: %d. Kein Ziel: %d.\n',
-        T.events.turn,T.events.turn_ok,T.events.miss,T.events.no_target))
+    f:write(string.format('\nDrehen mit R: %d Versuche, %d ohne Schritt richtig gedreht. Schlag verfehlt: %d. Kein Ziel: %d. Etagenwechsel (nicht gezaehlt): %d.\n',
+        T.events.turn,T.events.turn_ok,T.events.miss,T.events.no_target,T.events.stairs or 0))
     f:close()
+end
+
+-- 29.11. Mustermessung [Nutzer: Muster durchschauen, dann ausrechnen]: je Schlag auf der Stelle (eine
+-- Spieleraktion) Lage und Blick jedes Feldgegners -> Spur je Gegner ('.' stehen, Richtung = Schritt,
+-- 't' nur gedreht). Dazu Groessentabelle 7F:E216+Platz [US-Decomp: Bit 1 = 2 Felder breit] und eine
+-- Drehprobe mit R (ohne Gegner in Reichweite 2): dreht Maxim, ohne zu gehen, ziehen Gegner dabei?
+local muster_path=CFG.OUT_DIR..'testraum_'..stamp..'_muster.csv'
+local mcsv=assert(open_file(muster_path,'w'))
+mcsv:write('zeit;stand;art_der_zeile;slot;muster;arten;groesse;x;y;blick;spur\n')
+mcsv:flush()
+local function slot_ids(slot)
+    local actor=r(0x05FA+slot)
+    local ids={}
+    if actor>=0x50 and actor<0x70 then
+        for j=0,5 do
+            local id=r(0x1F756+10*(actor-0x50)+j)
+            if id~=0 and id~=0xFF then ids[#ids+1]=id end
+        end
+    end
+    return table.concat(ids,'/')
+end
+local function snapshot()
+    local s={}
+    for i=8,39 do
+        if r(0x0622+i)==0 then s[i]={x=r(0x06BA+i),y=r(0x06E2+i),f=r(0x0692+i)} end
+    end
+    return s
+end
+local function same_enemies(a,b)
+    for i,e in pairs(a) do
+        local o=b[i]
+        if not o or o.x~=e.x or o.y~=e.y or o.f~=e.f then return false end
+    end
+    for i in pairs(b) do if not a[i] then return false end end
+    return true
+end
+local function nearest_enemy(px,py)
+    local best=99
+    for i=8,39 do
+        if r(0x0622+i)==0 then best=math.min(best,math.abs(r(0x06BA+i)-px)+math.abs(r(0x06E2+i)-py)) end
+    end
+    return best
+end
+local TURN={[0]='Down',[2]='Left',[4]='Up',[6]='Right'}
+local function turn_probe(sname)
+    local px,py=r(0x06BA),r(0x06E2)
+    if nearest_enemy(px,py)<=2 or battle() then return end
+    local was=r(0x0692)
+    local codes={0,2,4,6}
+    local want=codes[math.random(1,4)]
+    if want==was then want=(was+4)%8 end
+    local before=snapshot()
+    hold({R=true},3)
+    local b={R=true};b[TURN[want]]=true
+    hold(b,6)
+    hold({R=true},2);idle(10)
+    local nx,ny=r(0x06BA),r(0x06E2)
+    local ok=r(0x0692)==want and nx==px and ny==py
+    T.events.turn=T.events.turn+1
+    if ok then T.events.turn_ok=T.events.turn_ok+1 end
+    mcsv:write(table.concat({os.date('%H:%M:%S'),sname,'drehprobe','','','','',px,py,was..'>'..r(0x0692)..'(soll '..want..')',
+        'gegangen='..((nx~=px or ny~=py) and 1 or 0)..',gegner_gezogen='..(same_enemies(before,snapshot()) and 0 or 1)
+        ..',kampf='..(battle() and 1 or 0)},';')..'\n')
+end
+local STEP={['0,1']='D',['0,-1']='U',['-1,0']='L',['1,0']='R'}
+local random_walk
+local function phase_probe(sname,n)
+    local px,py=r(0x06BA),r(0x06E2)
+    local start=snapshot()
+    local tracks={}
+    for i in pairs(start) do tracks[i]={} end
+    local prev=start
+    local done=0
+    -- 30.11. Zufallsmessung [US-Decomp system/random.c]: Tabelle 7E:0521 (55 Bytes), Zeiger 7E:0559.
+    -- Laeuft der Zeiger ohne Eingabe weiter? Und welche Bytes verbraucht eine Aktion?
+    local function rng_state()
+        local idx=r(0x0559)
+        local nxt={}
+        for k=1,12 do
+            local j=(idx+k)%0x37
+            nxt[#nxt+1]=string.format('%02X',r(0x0521+j))
+        end
+        return idx,table.concat(nxt,' ')
+    end
+    do
+        local i0=r(0x0559);idle(60);local i1=r(0x0559)
+        mcsv:write(table.concat({os.date('%H:%M:%S'),sname,'rng_leerlauf','','','','','','','',i0..'>'..i1},';')..'\n')
+    end
+    for _=1,n do
+        if nearest_enemy(px,py)<=1 or battle() then break end
+        local i0,bytes=rng_state()
+        local before=snapshot()
+        hold({B=true},3);idle(14)
+        if battle() then break end
+        done=done+1
+        local now=snapshot()
+        local moves={}
+        for i,e in pairs(before) do
+            local b=now[i]
+            if b and (b.x~=e.x or b.y~=e.y or b.f~=e.f) then
+                moves[#moves+1]=string.format('%d:%d,%d,%d>%d',i,b.x-e.x,b.y-e.y,e.f,b.f)
+            end
+        end
+        mcsv:write(table.concat({os.date('%H:%M:%S'),sname,'rng_schlag','','','','','','',i0..'>'..r(0x0559),
+            bytes..' | '..table.concat(moves,' ')},';')..'\n')
+        for i,tr in pairs(tracks) do
+            local a,b=prev[i],now[i]
+            if not b then tr[#tr+1]='x'
+            elseif a.x==b.x and a.y==b.y then tr[#tr+1]=(a.f==b.f) and '.' or 't'
+            else tr[#tr+1]=STEP[(b.x-a.x)..','..(b.y-a.y)] or ('j'..(b.x-a.x)..','..(b.y-a.y)) end
+        end
+        prev=now
+    end
+    for i,e in pairs(start) do
+        mcsv:write(table.concat({os.date('%H:%M:%S'),sname,'spur',i,string.format('%02X',r(0x070A+i)),slot_ids(i),
+            string.format('%02X',r(0x1E216+i)),e.x-px,e.y-py,e.f,table.concat(tracks[i])},';')..'\n')
+    end
+    mcsv:flush()
+    return done
+end
+
+-- Zufallsaktionen: Schritt in eine zufaellige Richtung oder Schlag auf der Stelle. Nie auf ein Feld mit
+-- Abstand <=1 zu einem Gegner (2 breite Gegner beachtet) - daneben loest jede Aktion den Kampf aus.
+local DIRS4={{'Up',0,-1},{'Down',0,1},{'Left',-1,0},{'Right',1,0}}
+local function enemy_dist(cx,cy)
+    local m=99
+    for i=8,39 do
+        if r(0x0622+i)==0 then
+            local ex,ey=r(0x06BA+i),r(0x06E2+i)
+            m=math.min(m,math.abs(ex-cx)+math.abs(ey-cy))
+            if math.floor(r(0x1E216+i)/2)%2==1 then m=math.min(m,math.abs(ex+1-cx)+math.abs(ey-cy)) end
+        end
+    end
+    return m
+end
+random_walk=function(n)
+    local done=0
+    for _=1,n do
+        local px,py=r(0x06BA),r(0x06E2)
+        if battle() or enemy_dist(px,py)<=1 then break end
+        local d=not CFG.RANDOM_SWINGS_ONLY and DIRS4[math.random(1,5)] or nil
+        if d and enemy_dist(px+d[2],py+d[3])>=3 then
+            local b={};b[d[1]]=true
+            for _=1,16 do
+                joypad.set(b,1);emu.frameadvance()
+                if r(0x06BA)~=px or r(0x06E2)~=py or battle() then break end
+            end
+            idle(10)
+        else
+            if enemy_dist(px,py)<2 then break end
+            hold({B=true},3);idle(14)
+        end
+        done=done+1
+    end
+    return done
 end
 
 local TESTRAUM={strategy=CFG.STRATEGIES[1],idle_limit=CFG.IDLE_LIMIT}
@@ -168,19 +346,19 @@ function TESTRAUM.reload(why)
         local ok=pcall(savestate.load,s.file)
         if not ok then error('Speicherstand nicht ladbar: '..s.file) end
         idle(math.random(CFG.PRE_PAUSE[1],CFG.PRE_PAUSE[2]))
+        turn_probe(s.name)
         T.pre_swings=0
-        local n=math.random(CFG.PRE_SWINGS[1],CFG.PRE_SWINGS[2])
-        local px,py=r(0x06BA),r(0x06E2)
-        for _=1,n do
-            local adj=false
-            for i=8,39 do
-                if r(0x0622+i)==0 and math.abs(r(0x06BA+i)-px)+math.abs(r(0x06E2+i)-py)<=1 then adj=true end
-            end
-            if adj or battle() then break end
-            hold({B=true},3);idle(14)
-            T.pre_swings=T.pre_swings+1
+        if not battle() then
+            -- 30.11. Zufallsstudie: beim ersten Laden je Stand 30 Schlaege am Stueck (viele Hydra-Zuege).
+            T.rng_study=T.rng_study or {}
+            local n=math.random(CFG.PRE_SWINGS[1],CFG.PRE_SWINGS[2])
+            if not T.rng_study[s.name] then T.rng_study[s.name]=true;n=30 end
+            T.pre_swings=phase_probe(s.name,n)
         end
+        -- 29.11. [Nutzer]: "am Anfang 1-20 random von uns", damit die Ausgangslage jedes Mal anders ist.
+        if not battle() then T.random_actions=random_walk(math.random(CFG.RANDOM_ACTIONS[1],CFG.RANDOM_ACTIONS[2])) end
         idle(4)
+        T.floor_raw=r(0x1E696)
         if not battle() then return end
         -- Gegner lief schon im Vorlauf in uns hinein: nur zaehlen, neu laden.
         log('Kampf im Vorlauf; neu laden.')
@@ -191,8 +369,18 @@ function TESTRAUM.reload(why)
 end
 
 function TESTRAUM.contact(info)
+    -- 30.11. [Nutzer]: Bot lief auf die Treppe und griff auf der naechsten Etage an. Solche Kaempfe zaehlen nicht.
+    if T.floor_raw and r(0x1E696)~=T.floor_raw then
+        T.events.stairs=(T.events.stairs or 0)+1
+        log('Kampf nach Etagenwechsel - zaehlt nicht; neu laden.')
+        TESTRAUM.reload('etagenwechsel')
+        return
+    end
     T.trial=T.trial+1
     local base=CFG.SCORE[info.opening] or 0
+    -- 29.11.: Der Stand legt den Zufall fest (20/20 gleiche Ablaeufe). Ein Erstschlag zaehlt nur voll,
+    -- wenn er sicher war (Kontaktklasse 7F); 50-%-Erstschlaege (3F) bekommen nur +1.
+    if info.opening==1 and info.contact~=0x7F then base=1 end
     local score=base-CFG.STEP_COST*(tonumber(info.steps) or 0)
     local st=TESTRAUM.strategy
     add(bucket(T.stats,st),info.opening,score)
@@ -208,7 +396,7 @@ function TESTRAUM.contact(info)
     csv:write(table.concat({os.date('%H:%M:%S'),T.trial,current_state().name,st,c(info.how),info.opening,
         string.format('%.2f',score),string.format('%02X',info.contact or 255),info.source,c(info.slot),
         info.pattern and string.format('%02X',info.pattern) or '',c(info.ids),c(info.enemy_facing),c(info.dir),
-        c(info.behind),c(info.steps),c(info.turn),T.pre_swings,c(info.pre)},';')..'\n')
+        c(info.behind),c(info.steps),c(info.turn),T.pre_swings..'+'..(T.random_actions or 0),c(info.pre)},';')..'\n')
     csv:flush()
     log(string.format('Versuch %d/%d [%s] %s/%s: Eroeffnung %d (%s), Kontakt %02X, %.2f Punkte',T.trial,T.total,
         current_state().name,st,tostring(info.how),info.opening,
@@ -223,6 +411,19 @@ function TESTRAUM.contact(info)
 end
 
 local episode={id=0,on_event=function(kind,details)
+    -- 29.11. Ablaufprotokoll: jedes Bot-Ereignis mit Maxim (x,y,Blick) und allen Gegnern bis Abstand 6.
+    if kind~='testraum_contact' then
+        local px,py=r(0x06BA),r(0x06E2)
+        local parts={}
+        for i=8,39 do
+            if r(0x0622+i)==0 then
+                local dx,dy=r(0x06BA+i)-px,r(0x06E2+i)-py
+                if math.abs(dx)+math.abs(dy)<=6 then parts[#parts+1]=string.format('%d:%d,%d,%d,t%d,c%02X',i,dx,dy,r(0x0692+i),r(0x1E3C6+i),r(0x1E35E+i)) end
+            end
+        end
+        mcsv:write(table.concat({os.date('%H:%M:%S'),current_state().name,'bot:'..tostring(kind),'','','','',px,py,r(0x0692),
+            (tostring(details):gsub(';',','))..' | '..table.concat(parts,' ')},';')..'\n')
+    end
     if kind=='testraum_miss' then T.events.miss=T.events.miss+1
     elseif kind=='testraum_no_target' then T.events.no_target=T.events.no_target+1 end
 end}
@@ -245,6 +446,7 @@ while not T.done and restarts<=CFG.MAX_BOT_RESTARTS do
 end
 write_summary()
 csv:close()
+mcsv:close()
 log('ENDE: '..T.trial..' Versuche. Bilanz: '..summary_path)
 while true do
     if gui and gui.text then pcall(gui.text,10,40,'Testraum fertig: '..T.trial..' Versuche') end

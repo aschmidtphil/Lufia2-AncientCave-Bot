@@ -309,7 +309,8 @@ function M.new(cfg)
             tostring(context.target_dungeon_floor or 99)),C.white,12)
         local best=context.best_floor
         text(190,30,best and string.format('Bestwert bisher: Etage %d%s',best,
-            abs and abs>best and '   -> NEUER REKORD!' or '') or 'Bestwert bisher: noch keiner gespeichert',C.white,12,'Bold')
+            abs and abs>best and ((context.start_dungeon_floor or 1)<=1 and '   -> NEUER REKORD!'
+                or '   (Start ab Speicherstand - zaehlt nicht)') or '') or 'Bestwert bisher: noch keiner gespeichert',C.white,12,'Bold')
         local status,scol='FELD',C.good
         if context.final then status,scol='BEENDET',C.ko
         elseif context.manual_pause then status,scol='PAUSE (manuell)',C.pause

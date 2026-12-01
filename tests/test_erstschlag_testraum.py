@@ -30,7 +30,7 @@ class TestraumRunnerTests(unittest.TestCase):
         src = (LUA/'lufia_erstschlag_testraum.lua').read_text(encoding='utf-8')
         src = src.replace("BOT_FILE='lufia_ahnenhoehlen_bot_v1_7_9.lua'", "BOT_FILE='fake_bot.lua'")
         src = src.replace("local STATE_DIR=HOME..'\\\\Desktop\\\\BizHawk\\\\SNES\\\\State\\\\'", f"local STATE_DIR='{d.as_posix()}/'")
-        src = src.replace("'Lufia (Germany).Etage60.State'", "'etage60.State'").replace("'Lufia (Germany).Etage50.State'", "'etage50.State'")
+        src = src.replace("'Lufia (Germany).Etage60.State'", "'etage60.State'").replace("'Lufia (Germany).Snes9x.QuickSave6.State'", "'etage50.State'")
         src = src.replace("'Lufia (Germany).Etage40.State'", "'etage40.State'")
         src = src.replace("or 120,", f"or {trials},")
         src = src.replace("pcall(os.execute,", "pcall(function() end,")
@@ -55,8 +55,9 @@ class TestraumRunnerTests(unittest.TestCase):
 
     def test_runs_trials_scores_and_rotates_states(self):
         out, loads = self.run_runner(6)
-        csvs = [p for p in out.glob('testraum_*.csv')]
+        csvs = [p for p in out.glob('testraum_*.csv') if not p.name.endswith('_muster.csv')]
         self.assertEqual(len(csvs), 1)
+        self.assertEqual(len(list(out.glob('testraum_*_muster.csv'))), 1)
         rows = csvs[0].read_text(encoding='utf-8').strip().splitlines()
         self.assertEqual(len(rows), 1+12)
         head = rows[0].split(';')
@@ -64,10 +65,9 @@ class TestraumRunnerTests(unittest.TestCase):
         self.assertEqual((first['eroeffnung'], first['punkte'], first['stand']), ('1', '4.80', 'etage60'))
         surprise = dict(zip(head, rows[3].split(';')))
         self.assertEqual(surprise['punkte'], '-10.20')
-        self.assertEqual(dict(zip(head, rows[7].split(';')))['stand'], 'etage50')
+        self.assertEqual(dict(zip(head, rows[7].split(';')))['stand'], 'f6')
         # Jede Strategie kommt zuerst einmal dran.
-        self.assertEqual({dict(zip(head, r.split(';')))['strategie'] for r in rows[1:5]},
-                         {'direkt', 'hinten', 'schlagen', 'hinten_schlagen'})
+        self.assertEqual({dict(zip(head, r.split(';')))['strategie'] for r in rows[1:5]}, {'lauern'})
         self.assertTrue(all('states/' in p for p in loads))
         summary = next(out.glob('testraum_*_bilanz.txt')).read_text(encoding='utf-8')
         self.assertIn('Versuche 12/12', summary)

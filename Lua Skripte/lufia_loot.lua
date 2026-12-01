@@ -30,6 +30,15 @@ function M.value(o,c,v)
     if c.kind=='spell' then
         value=v.spells[c.id] or v.unknown_spell
         if has_spell(o,c.id) then value=value*v.known_spell_factor end
+        -- 30.11. [Video-Tafel 1-10]: erster Angriffszauber fuer die Kloetze.
+        if v.attack_spells and v.first_attack_spell_bonus then
+            local is_attack,known=false,false
+            for _,a in ipairs(v.attack_spells) do
+                if a==c.id then is_attack=true end
+                if has_spell(o,a) then known=true end
+            end
+            if is_attack and not known then value=value+v.first_attack_spell_bonus end
+        end
     else
         local auto=v.equipment_value and v.equipment_value(o,c.id)
         value=v.items[c.id] or auto or v.categories and v.categories[c.category] or v.unknown_item
@@ -44,6 +53,13 @@ function M.value(o,c,v)
             end
         end
         if c.id>=2 and c.id<=4 and injured then value=value+(v.injured_heal_bonus or 0) end
+        -- 30.11. [Nutzer]: Ringe mitnehmen -> Mindestwert, auch ohne messbare Verbesserung.
+        if v.early_rings and v.is_ring and v.is_ring(c.id) then value=math.max(value,v.ring_min_value or 40) end
+        local hf=v.heal_item_floor and v.heal_item_floor[c.id]
+        local fl=o.loot_floor or (o.floor_raw and o.floor_raw>1 and o.floor_raw-1) or nil
+        if hf and fl and fl>hf.full then
+            value=value*math.max(0,1-(fl-hf.full)/(hf.zero-hf.full))
+        end
         if (c.id==8 or c.id==9) and fallen then value=value+(v.fallen_revive_bonus or 0) end
     end
     return value+(c.blue and v.blue_bonus or 0)
@@ -253,7 +269,9 @@ function M.choose(o,analysis,memory,v)
         -- 29.11. [Nutzer + Community]: Etage 1..skip_until_floor nur blaue Truhen, fehlende
         -- Prioritaetszauber/-items und Notfall-Nachschub.
         elseif v.skip_until_floor and dungeon_floor<=v.skip_until_floor
-            and not (c.blue or priority or recovery or priority_item(o,c,v)) then why='early_skip'
+            and not (c.blue or priority or recovery or priority_item(o,c,v)
+                -- 30.11. [Nutzer]: auf den ersten Etagen auch Ringe mitnehmen.
+                or v.early_rings and c.kind~='spell' and v.is_ring and v.is_ring(c.id)) then why='early_skip'
         elseif not route or not route.path then why='no_route'
         elseif not (healthy or safe_recovery) then why='health'
         elseif not route.detour or route.detour>((priority or prio_item) and v.priority_spell_detour or setting('max_detour')) then why='detour'

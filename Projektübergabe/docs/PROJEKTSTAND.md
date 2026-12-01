@@ -8,6 +8,53 @@
 
 > **Übergabehinweis:** Die Abschnitte 1–12 unten bewahren den Forschungsstand vom 07.11.2026 als historische Quelle. Bei Aussagen wie „aktuell“, „noch nicht programmiert“ oder „nächster Schritt“ dort gilt **der damalige Stand**. Der heutige technische Abgleich und die weitere Planung stehen in [RL_ARCHITEKTUR.md](RL_ARCHITEKTUR.md) und den verlinkten neueren Befunden. Frühere funktionierende Versionen als Referenz erhalten; Messung, US-Decomp-Hypothese und Strategieentwurf trennen.
 
+## Änderung vom 30.11.2026 (Nachtrag 73: Rekord und Etagenstände nur ab Etage 1)
+
+- **[Nutzer]** Rekord (`finalize`, Monitor-Kopf) nur, wenn der Lauf auf Etage 1 begann; ab Speicherstand: „zählt nicht“. `bestwert.txt` auf 65 korrigiert (66 kam aus Lauf ab Stand 60).
+- `CHECKPOINT_ONLY_FROM_FLOOR1=true`: Etagenstände (40/50/60/70 …) nur aus Läufen ab Etage 1. Runner `CHECKPOINT_EVERY_OTHER=false` (alle Läufe ab Etage 1).
+- Lauf `session_20261130_220019` (6 Episoden) mit Tafel-Regeln gestartet.
+- **[Nutzer]** Ringe auch auf Etage 1–4 (sonst gesperrt): `early_rings`, `is_ring` (Platz 5 aus ROM-Itemdaten), Mindestwert 40. Wirkt ab der nächsten Episode.
+
+## Änderung vom 30.11.2026 (Nachtrag 72: Video-Tafeln vollständig abgeglichen; Lauern geparkt)
+
+- **Tafeln 1–98 [Video, Nutzer-Screenshots]** abgeglichen. Neu: Genies 14–17 in `CAREFUL_SPECIES` („always back-attack“); `HUNT_DROP_TARGETS` + Garbost 84 → Krebsstein 0x16E, Gorgone 177 → Gorgonstein 0x17F; empfohlene Waffen Silvo-Rapier 0x052, Brennschwert 0x053, Rotsäbel 0x05B, Silberschwert 0x061, Kristallstab 0x084 = 150 (einmal); erster Angriffszauber (0x00–0x0B) +120 („offensive spell for cores“). Schon vorher drin: Truhen ab 5, Heil-/Belebezauber, Todeswaffen, Kerne, Dekarschwert, Hydras/Hydrastein, Finisher (Ahnenschwert=Old sword, Echsenex=Lizard blow, Mythenklinge), Vorsicht-Arten (Bienen, Ammonit, Fisch, Meuchler, Ninja, Glotzer, Goldgolem, Weißdrache, Orky, Erzunhold), meiden (Todesrufer, Silber-/Golddrache).
+- Bewusst nicht: Stufenziele (Nutzer: nur Klötze jagen), Drachen-IP-Farm (später), „jelly-kill“-Ausrüstung (unklar).
+- **Lauern geparkt [Nutzer]:** Stand: Hydra 28/28, Drache 40/40 (sicher), F3 (2 Basilisken + Glotzer) 22/40. Zeitgeber `7F:E3C6`, zweigeteilte Züge, Mehrgegner-Gefahrenmodell drin; `HUNT_STALK` im normalen Bot aus. Testraum ohne Zufallsschläge.
+
+## Änderung vom 30.11.2026 (Nachtrag 71: Hydra-Richtung aus der Zufallstabelle)
+
+- **[US-Decomp system/random.c]** Zufall = 55-Byte-Tabelle `7E:0521`, Zeiger `7E:0559`, nächstes Byte = Tabelle[Zeiger+1], nach 0x36 Neufüllung (XOR, Abstände 31/24); Zufall(n) = Byte·n/256.
+- **[DE, Testraum 30.11.]** Zeiger bleibt ohne Eingabe stehen (60 Bilder) → nur Aktionen verbrauchen Zufall. Hydra (0B): Richtung = Zufall(4) aus dem 2. Byte ihrer Zugaktion, 0 hoch/1 runter/2 links/3 rechts – 6/6 sichtbare Züge, 4/4 gesperrte (nur Blick) passen. Verbrauch je Schlag hier 2,1,2 Bytes (andere Figuren).
+- Bot: `rng_read`/`rng_peek` (Neufüllung nachgebaut, Test gegen Python), `phase_update` lernt Verbrauch je Phase und kalibriert den Versatz je Gegner, `predict_dir` (ab since 1). `stalk_plan`: mit Vorhersage Zielfeld 3 hinter ihrer neuen Lage (frei: verschoben, gesperrt: gleich), sicher erreichbar vor ihrem Zug → dorthin; zieht sie auf uns zu → Abstand sichern.
+- **[DE, Testraum 002140, Zufallsstart]** 28/28 Erstschlag, alle 7F, 0 Abbrüche; Angriffe jetzt auch von links/unten.
+
+## Änderung vom 30.11.2026 (Nachtrag 70: Lauern an der Sperre)
+
+- **[Nutzer]** Sicher geht es nur, wenn der Schritt der Hydra weg von uns gesperrt ist (Wand, Truhe, Gras, Kantenwand): dann dreht sie sich nur, Abstand bleibt 3 → Schritt, Schritt, Taste. Sonst wird es 4 (zu weit).
+- `stalk_plan`: Wartefeld W = 3 vor der Hydra auf einer Achse, deren Gegenseite für sie gesperrt ist (`move_blocked` prüft alle Felder der 2 breiten Figur und Kantenwände); ohne solche Seite wie bisher 3 hinter dem Blick. Aus der Ferne direkt Richtung W. Protokoll `stalk ...;wait=dx,dy,quelle`.
+- **[DE, Testraum 235503, 31 Zufallsstarts]** 30/31 Erstschlag; 26/26 geplante Anläufe 7F; 3 Limit-Abbrüche. Fast immer dieselbe Sperre (unten) – nur ein Raum, ein Gegner. Offen: andere Hydra-Räume, Räume mit mehreren Gegnern.
+
+## Änderung vom 29.11.2026 (Nachtrag 69: Lauern mit Zufallsstart)
+
+- Testraum: nach Laden + Mustermessung 1–20 Zufallsaktionen (Schritt/Schlag, nie neben einen Gegner) [Nutzer]. Limit `HUNT_STALK_MAX_TRIES=30` Hydra-Züge bzw. `HUNT_STALK_MAX_FRAMES=7200`, danach normaler Angriff (`stalk_giveup`).
+- Wartefeld W = 3 hinter der hinteren Hälfte (eindeutig, kein Pendeln); auf Abstand nur schlagen, nur direkt nach ihrem Zug Richtung W rücken. Lauer-Schritte direkt (ohne Schleifenschutz, der Abstandhalten als Schleife wertete).
+- **[DE, Testraum 233608, 21 Zufallsstarts]** 12/12 geplante Anläufe 7F (sicher); 9 Starts liefen ins Limit → normaler Angriff (2× Erstschlag 3F, 7× normal). Keine Überraschung. Offen: bessere Wartestellung (Achse/Wand nutzen), damit die Chance früher kommt.
+
+## Änderung vom 29.11.2026 (Nachtrag 68: Lauern gegen Hydras – 17/17 sichere Erstschläge)
+
+- **[DE, Nutzer-Aufnahme 220224, Rekorder `lufia_eingabe_rekorder.lua` / `Eingaben_aufnehmen.bat`]** 6/6 Kontaktklasse 7F. Nach dem Hydra-Zug: Schritt, Schritt, Taste (von 3 dahinter). Hydra kollidiert 2 breit (Anker + rechts, Größe 03), 1 Zeile; gegen Wand nur Drehung.
+- **[DE, Testraum 223129 + US-Decomp]** Steht ein Gegner direkt neben Maxim, löst *jede* Aktion den Kampf aus (auch Schritt weg, Schlag, R-Drehen), mit dem bisherigen Blick. Daher nie daneben geraten außer mit dem letzten geraden Schritt.
+- **`HUNT_STALK`** (normaler Bot noch aus) / Testraum-Strategie `lauern`: Phase je Gegner (`phase_update`, Aktionen seit Zug/Drehung), Plan `stalk_plan`: los, wenn Weg + Hineinlaufen ≤ verbleibende Aktionen (Periode 3) und Weg nie neben den Abdruck; sonst Abstand 3 halten (2 nach ihrem Zug), schlagen, heranrücken; anderer Gegner ≤3 → nicht lauern. Testraum jagt mit `lauern` nur Lauer-Muster.
+- **[DE, Testraum 224653]** Hydra-Stand: 17/17 Erstschlag, alle 7F (sicher), Vorlauf 3–7 Schläge. Wertung jetzt: Erstschlag ohne 7F nur +1 (Stand legt Zufall fest).
+- Heilitems mit festen KP verlieren mit der Etage an Wert (`heal_item_floor`); Testraum ohne Menüaktionen (Füttern usw.).
+
+## Änderung vom 29.11.2026 (Nachtrag 67: Testraum-Befunde, Mustermessung)
+
+- **[DE, Testraum 203632/203756, 352 Versuche]** 7F→Erstschlag 22/22; 3F→1 in 130/255 (51 %); FF/BF→normal. Keine Überraschung. Kontaktklasse nutzt Maxims Blick **vor** dem letzten Schritt (Abbiegen auf den Gegner = seitlich). R+Richtung direkt neben dem Gegner löst sofort den Kontakt aus, Blick unverändert (67/67).
+- **[DE, Testraum 2. Fassung]** Drehen mit R ohne Gegner in Reichweite 2: Blick wechselt wie gewünscht, kein Schritt, Gegner ziehen nicht (alle Proben). Hydra (Muster 0B) Spur `..U..D.` = Sequenz 0-0-1 bestätigt. Größentabelle `7F:E216+Platz`: Hydra 03, andere 00/01/03 – Bedeutung noch offen.
+- Neue Strategien `gerade`/`gerade_hinten` (`HUNT_STRAIGHT`, im normalen Bot noch aus). Testraum-Stände: Etage 60 (Hydras), F5, F6; Etage 50 raus (Art 120 teleportiert). Ausgabe zusätzlich `testraum_*_muster.csv` (Spur je Gegner und Aktion, Drehproben).
+- Rekordregel präzisiert [Nutzer]: nur Läufe ab Etage 1 zählen (Etage 66 ab Stand 60 zählt nicht; Commit 6158d7d bleibt lokal).
+
 ## Änderung vom 29.11.2026 (Nachtrag 66: nur Klötze jagen, Erstschlag-Testraum)
 
 - **[Nutzer]** Jagd nur noch auf Klötze (und Hydra-Farmziele): `HUNT_UNTIL_FLOOR=0`, `CLEAR_UNTIL_FLOOR=false`, `LEVEL_TARGETS=false` (alte Werte im Kommentar). Truhen ab Etage 5 normal (`CHEST_SKIP_UNTIL_FLOOR=4` unverändert). Gilt ab Episode 6 von Lauf 175120.

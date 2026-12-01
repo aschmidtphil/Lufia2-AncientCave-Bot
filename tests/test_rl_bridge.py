@@ -249,6 +249,8 @@ class EpisodeRunnerTests(unittest.TestCase):
         self.ckpt_prefix = (d / "Etage").as_posix()
         runner = runner.replace("CHECKPOINT_PREFIX=((os", f"CHECKPOINT_PREFIX=[[{self.ckpt_prefix}]] or ((os")
         if checkpoint:
+            # 30.11.: Standard jetzt aus (Nutzer: ab Etage 1); die Funktion selbst bleibt geprueft.
+            runner = runner.replace('CHECKPOINT_EVERY_OTHER=false,', 'CHECKPOINT_EVERY_OTHER=true,')
             fl, raw = checkpoint
             (d / f"Etage{fl}.State").write_text("x", encoding="utf-8")
             (d / f"Etage{fl}.State.txt").write_text(f"floor={fl}\nfloor_raw={raw}\n", encoding="utf-8")

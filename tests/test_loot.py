@@ -73,6 +73,26 @@ class LootTests(unittest.TestCase):
         self.assertEqual(values[2:], [122, 2])
         self.assertGreater(values[0], values[-1])
 
+    def test_fixed_heal_items_lose_value_on_later_floors(self):
+        # 29.11. [Nutzer]: Hi-Potion (~90 KP) lohnt spaeter das Risiko nicht mehr.
+        o = self.obs()
+        c = self.core.reward(0x03)
+        def at(floor):
+            o.loot_floor = floor
+            return self.loot.value(o, c, self.values)
+        self.assertEqual(at(10), 45)
+        self.assertAlmostEqual(at(27.5), 22.5)
+        self.assertEqual(at(40), 0)
+        self.assertEqual(at(60), 0)
+        o.loot_floor = 60
+        self.assertEqual(self.loot.value(o, self.core.reward(0x09), self.values), 140)  # Heilsirup bleibt
+
+    def test_first_attack_spell_gets_bonus(self):
+        # 30.11. [Video-Tafel 1-10]: "offensive spell (for cores)".
+        o = self.obs()
+        v = self.loot.value(o, self.core.reward(0x8003), self.values)  # Funke, niemand kennt einen Angriffszauber
+        self.assertEqual(v, self.values.unknown_spell + self.values.first_attack_spell_bonus)
+
     def test_known_spell_has_reduced_value(self):
         self.b[0xBAD+0x96] = 0x1D
         self.assertEqual(self.loot.value(self.obs(), self.obs().chests[1], self.values), 24)
@@ -527,6 +547,14 @@ class EarlyPhaseAndPickupTests(unittest.TestCase):
         self.assertIsNotNone(best)
         (best, _), _ = self.choose(5, [[0, 0x48, 9, 0]], [[10, 10, 8, 0]])
         self.assertIsNotNone(best)
+
+    def test_floor_1_to_4_still_collects_rings(self):
+        # 30.11. [Nutzer]: auf den ersten Etagen auch Ringe einsammeln.
+        self.values.skip_until_floor = 4
+        self.values.is_ring = lambda item_id: item_id == 0x48
+        (best, _), memory = self.choose(2, [[0, 0x48, 9, 0]], [[10, 10, 8, 0]])
+        self.assertIsNotNone(best)
+        self.assertGreaterEqual(best.value, 40)
 
     def test_deadly_weapon_is_collected_despite_long_detour_on_late_floor(self):
         # 29.11. Nutzer: Todeswaffen/Fluchheiler "immer einsammeln" - Umweg 150 auf Etage 30.
