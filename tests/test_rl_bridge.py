@@ -232,7 +232,7 @@ class EpisodeRunnerTests(unittest.TestCase):
     """Simulated entrance: three Up steps enter floor 1 (header raw 2), stale header before."""
 
     def run_runner(self, replies=None, fail=False, episodes=None, enter_after=3, loadslot_ok=True, exit_at=None, arrive_after=0,
-                   endless=False, endless_state=None, bot_error=False, checkpoint=None):
+                   endless=False, endless_state=None, bot_error=False, checkpoint=None, start_slot=None):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.td = tempfile.TemporaryDirectory()
         d = Path(self.td.name)
@@ -254,6 +254,9 @@ class EpisodeRunnerTests(unittest.TestCase):
             fl, raw = checkpoint
             (d / f"Etage{fl}.State").write_text("x", encoding="utf-8")
             (d / f"Etage{fl}.State.txt").write_text(f"floor={fl}\nfloor_raw={raw}\n", encoding="utf-8")
+        if start_slot:
+            # 05.12. Start vom Schnellspeicher (LUFIA_START_SLOT)
+            runner = runner.replace("START_SLOT=(os and", f"START_SLOT={start_slot} or (os and")
         runner = runner.replace("STATS_FILE='../Lufia_RAM_Lab/endlos_bilanz.csv',", "STATS_FILE='endlos_bilanz.csv',")
         self.stats_file = d / "endlos_bilanz.csv"
         if endless_state:
@@ -276,6 +279,12 @@ class EpisodeRunnerTests(unittest.TestCase):
             self.loads += 1
             self.b, self.held, self.steps = entrance(), 0, 0
             self.walking = False
+            if start_slot and n == start_slot:
+                # Schnellspeicher in der Hoehle: Etage 58 (Rohwert 59), Karte bereit
+                put16(self.b, 0x5AC, 0x200)
+                self.b[0x6BA], self.b[0x6E2] = 30, 40
+                self.b[0x1E6AB], self.b[0x1E6AC], self.b[0x1E6A9], self.b[0x1E6AA] = 50, 60, 30, 40
+                self.b[0x1E696] = 59
             return loadslot_ok
 
         self.b = entrance()
@@ -474,6 +483,17 @@ class EpisodeRunnerTests(unittest.TestCase):
         rows = [r.split(';') for r in self.stats_file.read_text(encoding='utf-8').splitlines()[1:]]
         self.assertEqual([r[3] for r in rows], ['slot9', 'etage40', 'slot9', 'etage40'])
 
+    def test_quick_slot_start_loads_slot_each_run_without_walking_back(self):
+        # 05.12. Nutzer: "F1-Slot laden und bis Etage 99" - jeder Lauf laedt Slot 1, kein Rueckweg nach Niederlage.
+        self.run_runner(fail=True, episodes=3, exit_at=(4, 2), start_slot=1)
+        self.assertEqual(self.loads, 3)
+        self.assertEqual(self.slot, 1)
+        self.assertEqual(self.a_presses, 0)                 # kein Rueckweg (keine Gespraeche am Eingang)
+        self.assertTrue(any('(Schnellspeicher slot1)' in s for s in self.logs), self.logs)
+        rows = [r.split(';') for r in self.stats_file.read_text(encoding='utf-8').splitlines()[1:]]
+        self.assertEqual([r[3] for r in rows], ['slot1'] * 3)
+        self.assertEqual([r[5] for r in rows], ['gezaehlt'] * 3)
+
     def test_without_checkpoint_every_run_starts_normally(self):
         self.run_runner(fail=True, episodes=2)
         self.assertEqual(self.ckpt_loads, [])
@@ -523,7 +543,8 @@ if __name__ == "__main__":
 class BotPerfAndScarcityTests(unittest.TestCase):
     """19.11.: perf_floor timing and the 'no healing left -> straight to the stairs' rule."""
 
-    def run_scene(self, hp, spell=None, mp=0, memory_text=None, scene=None, inventory=None, prepare=None, rush=False):
+    def run_scene(self, hp, spell=None, mp=0, memory_text=None, scene=None, inventory=None, prepare=None, rush=False,
+                  legacy_guards=False):
         from contextlib import chdir
         from test_loot import LootTests
         case = LootTests("test_new_bot_collects_useful_chests_on_target_floor_and_leaves_junk")
@@ -589,11 +610,17 @@ class BotPerfAndScarcityTests(unittest.TestCase):
                      ("TARGET_FLOOR = 99,", "TARGET_FLOOR = 1,"), ("AUTO_EQUIP = true,", "AUTO_EQUIP = false,"),
                      ("LOOT_TARGET_FLOOR = false,", "LOOT_TARGET_FLOOR = true,"), ("AUTO_HEAL = true,", "AUTO_HEAL = false,"),
                      ("RUN_RECORD = true,", "RUN_RECORD = false,"), ("CLEAR_UNTIL_FLOOR = false,", "CLEAR_UNTIL_FLOOR = false,")]
-                    + ([("LOW_RESOURCE_RUSH = false,", "LOW_RESOURCE_RUSH = true,")] if rush else [])):
+                    + ([("LOW_RESOURCE_RUSH = false,", "LOW_RESOURCE_RUSH = true,")] if rush else [])
+                    # 05.12.: Toedlich-/Zwei-Trupp-Wache gelten nur noch ohne VM-Ausweichen (VM_REPLACES_GUARDS).
+                    + ([("VM_REPLACES_GUARDS = true,", "VM_REPLACES_GUARDS = false,")] if legacy_guards else [])):
             assert a in script, a
             script = script.replace(a, c)
         with tempfile.TemporaryDirectory() as td:
             script = script.replace("RUN_ROOT = SCRIPT_DIR..'../Lufia_RAM_Lab/',", "RUN_ROOT = [["+Path(td).as_posix()+"/]],")
+            # 05.12.: nie die Einstellungsdatei des Nutzers lesen (Test unabhaengig von Einstellungen.pyw).
+            settings = "local path=SCRIPT_DIR..'einstellungen.txt'"
+            assert settings in script
+            script = script.replace(settings, "local path=[["+(Path(td)/'einstellungen.txt').as_posix()+"]]")
             if memory_text is not None:
                 (Path(td)/"gegner_gefahr.txt").write_text(memory_text, encoding="utf-8")
             with chdir(LUA):
@@ -645,7 +672,8 @@ class BotPerfAndScarcityTests(unittest.TestCase):
             b[0x06BA+9], b[0x06E2+9] = 11, 10      # neben (11,11), dem kuerzesten ersten Schritt
             b[0x05FA+9] = 0x50
             b[0x1F756:0x1F756+6] = bytes([172, 255, 255, 255, 255, 255])
-        state, events, b = self.run_scene(hp=60, memory_text=mem, scene=[(12, 12, 0x801D)], prepare=prepare)
+        state, events, b = self.run_scene(hp=60, memory_text=mem, scene=[(12, 12, 0x801D)], prepare=prepare,
+                                          legacy_guards=True)
         kinds = [k for k, _ in events]
         self.assertIn("deadly_avoid", kinds)
         self.assertNotIn("battle_start", kinds)

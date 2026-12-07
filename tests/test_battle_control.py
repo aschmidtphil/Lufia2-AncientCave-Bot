@@ -234,6 +234,17 @@ class BattleControlTests(unittest.TestCase):
         self.assertEqual(self.member, 1)
         self.assertEqual(self.ctl.stats.ip, 1)
 
+    def test_ip_saved_when_member_must_keep_gauge(self):
+        # 06.12. Nutzer: Dekar spart ab Etage 80 seine Zornpunkte (hier Maxim als Testfigur ueber ip_save).
+        p = PTRS[0]
+        put16(self.b, p+0x66, 0x060)
+        self.make(extra={'ip_save': lambda ident: ident == 0})
+        self.ip = {0x060: {'class': 'attack_all', 'cost': 48}}
+        self.b[p+0xBC] = 60
+        self.render()
+        self.assertEqual(self.ctl.turn(), 'attack')
+        self.assertEqual(self.ctl.stats.ip, 0)
+
     def test_ip_not_used_below_cost(self):
         p = PTRS[0]
         put16(self.b, p+0x66, 0x060)
@@ -371,6 +382,24 @@ class BattleControlTests(unittest.TestCase):
         self.assertEqual(n, 2)          # nach zwei Sog-Runden ohne MP-Gewinn Schluss
         self.assertTrue(any(k == 'absorb_end' and 'fails=2' in d for k, d in self.events))
 
+    def test_absorb_only_once_after_small_gain(self):
+        # 03.12. [Nutzer]: Sog am selben Gegner bringt immer weniger -> nach kleinem Ertrag kein zweiter Sog.
+        self.make(danger=(0.05, 0), use_block=False)
+        put16(self.b, PTRS[3]+0x13, 10)
+        self.ctl.begin_battle()
+        for mp in (10, 25, 40):
+            put16(self.b, PTRS[3]+0x13, mp)
+            self.member = 0
+            self.screen = 'wheel'
+            self.render()
+            self.ctl.turn()
+            self.to_artea()
+            self.screen = 'wheel'
+            self.render()
+            self.ctl.turn()
+        n = sum(1 for k, d in self.events if k == 'battle_action' and 'Sog' in d)
+        self.assertEqual(n, 1, self.events)
+
     def test_swallowed_confirm_is_retried(self):
         self.to_artea()
         put16(self.b, PTRS[3]+0x13, 10)
@@ -462,6 +491,108 @@ class BattleControlTests(unittest.TestCase):
         self.assertTrue(any(k == 'battle_plan' and 'deadly_vs_immune' in d and 'Aquata' in d
                             for k, d in self.events), self.events)
 
+    def test_deadly_weapon_casts_without_heal_reserve_against_immune(self):
+        # 05.12. Nutzer (Serie 3, Hoellenbote Etage 68): nicht blocken, solange ein Angriffszauber bezahlbar ist -
+        # auch wenn danach keine Gruppenheilung mehr reicht.
+        self.set_spells(3, [0x1A, 0x06, 0x07])
+        put16(self.b, PTRS[3]+0x66, 0x07D)
+        self.set_enemies([121, 121])
+        self.make(danger=(0.05, 0), spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 121})
+        put16(self.b, PTRS[3]+0x13, 7)
+        self.to_artea()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'deadly_vs_immune' in d and 'Aquata' in d
+                            for k, d in self.events), self.events)
+        self.assertFalse(any(k == 'battle_plan' and 'kind=block' in d for k, d in self.events), self.events)
+
+    def test_deadly_weapon_prefers_weakness_spell_against_immune(self):
+        # 05.12. Nutzer: Zauber gegen die Elementschwaeche, davon der staerkste.
+        spells = dict(self.SPELLS)
+        spells[0x09] = dict(name='Sturm', mp=4, attack=True, all=True, target=0x5B)
+        self.set_spells(3, [0x1A, 0x07, 0x09])
+        put16(self.b, PTRS[3]+0x66, 0x07D)
+        self.set_enemies([121, 121])
+        factor = {'Ice': 2.0, 'Water': 0.5}
+        self.make(danger=(0.05, 0), spells=spells, extra={'death_immune': lambda sp: sp == 121,
+                  'element_factor': lambda sp, el: factor.get(el, 1.0)})
+        put16(self.b, PTRS[3]+0x13, 30)
+        self.to_artea()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'deadly_vs_immune' in d and 'what=Sturm' in d
+                            for k, d in self.events), self.events)
+
+    def _stats(self, k, agl):
+        for off, v in ((0x29, 300), (0x2B, 200), (0x2D, 150), (0x2F, agl), (0x31, 100), (0x33, 80), (0x35, 120)):
+            put16(self.b, PTRS[k]+off, v)
+
+    def test_preheal_in_round_one_against_faster_immune_enemies(self):
+        # 05.12. Nutzer: Hoellenbote (AGL 220) ist vor uns dran -> Runde 1 vorbeugend Gruppenheilung.
+        # Artea hat keine MP -> Maxim heilt.
+        self.set_spells(0, [0x1B])
+        put16(self.b, PTRS[0]+0x13, 50)
+        put16(self.b, PTRS[3]+0x13, 1)
+        self._stats(0, 120)
+        self.set_enemies([121, 121])
+        stats = {121: self.lua.table_from({'agl': 220})}
+        self.make(spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 121,
+                                             'enemy_stats': lambda sp: stats.get(sp)})
+        self.render()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'preheal_immune' in d and 'kind=heal_all' in d
+                            for k, d in self.events), self.events)
+
+    def test_preheal_prefers_valor(self):
+        # 06.12. Nutzer: Valor geht im Menue genau wie Champion -> beim Vorheilen zuerst Valor (30 MP).
+        self.set_spells(0, [0x1B, 0x1E])
+        put16(self.b, PTRS[0]+0x13, 50)
+        put16(self.b, PTRS[3]+0x13, 1)
+        self._stats(0, 120)
+        self.set_enemies([121, 121])
+        stats = {121: self.lua.table_from({'agl': 220})}
+        self.make(spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 121,
+                                             'enemy_stats': lambda sp: stats.get(sp)})
+        self.render()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'preheal_immune' in d and 'what=Valor' in d
+                            for k, d in self.events), self.events)
+
+    def test_preheal_falls_back_to_champion_without_mp_for_valor(self):
+        self.set_spells(0, [0x1B, 0x1E])
+        put16(self.b, PTRS[0]+0x13, 20)
+        put16(self.b, PTRS[3]+0x13, 1)
+        self._stats(0, 120)
+        self.set_enemies([121, 121])
+        stats = {121: self.lua.table_from({'agl': 220})}
+        self.make(spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 121,
+                                             'enemy_stats': lambda sp: stats.get(sp)})
+        self.render()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'preheal_immune' in d and 'what=Champion' in d
+                            for k, d in self.events), self.events)
+
+    def test_no_preheal_against_slower_immune_enemies(self):
+        self.set_spells(0, [0x1B])
+        put16(self.b, PTRS[0]+0x13, 50)
+        put16(self.b, PTRS[3]+0x13, 1)
+        self._stats(0, 120)
+        self.set_enemies([129])
+        stats = {129: self.lua.table_from({'agl': 84})}
+        self.make(spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 129,
+                                             'enemy_stats': lambda sp: stats.get(sp)})
+        self.render()
+        self.ctl.turn()
+        self.assertFalse(any('preheal_immune' in d for k, d in self.events), self.events)
+
+    def test_forced_allout_when_flight_is_hopeless(self):
+        # 05.12. Nutzer: Flucht vor immunen Gegnern aussichtslos -> alles raushauen.
+        self.set_spells(3, [0x1A, 0x06, 0x07])
+        self.set_enemies([121, 121])
+        self.make(danger=(0.05, 0), spells=self.SPELLS, extra={'force_allout': lambda: True})
+        put16(self.b, PTRS[3]+0x13, 40)
+        self.to_artea()
+        self.ctl.turn()
+        self.assertTrue(any(k == 'battle_plan' and 'allout=1' in d for k, d in self.events), self.events)
+
     def test_deadly_weapon_without_mp_blocks_against_immune(self):
         self.set_spells(3, [0x1A, 0x06, 0x07])
         put16(self.b, PTRS[3]+0x66, 0x07D)
@@ -479,6 +610,17 @@ class BattleControlTests(unittest.TestCase):
         self.make(danger=(0.05, 0), spells=self.SPELLS, extra={'death_immune': lambda sp: sp == 113})
         self.to_artea()
         self.assertEqual(self.ctl.turn(), 'attack')
+
+    def test_deadly_weapon_attacks_instead_of_all_out_spell(self):
+        # 03.12. Nutzer: mit Todeswaffe angreifen (80 % Sofort-Tod), nicht zaubern - auch gegen toedliche Trupps.
+        self.set_spells(3, [0x1A, 0x06, 0x07])
+        put16(self.b, PTRS[3]+0x66, 0x07D)
+        self.set_enemies([178, 178, 178])
+        self.make(danger=(0.54, 0), spells=self.SPELLS, extra={'death_immune': lambda sp: False})
+        put16(self.b, PTRS[3]+0x13, 15)
+        self.to_artea()
+        self.assertEqual(self.ctl.turn(), 'attack', self.events)
+        self.assertFalse(any(k == 'battle_plan' and 'allout=1' in d for k, d in self.events))
 
     def test_fast_group_gets_all_out_even_when_not_deadly(self):
         # 29.11. Nutzer: Meuchler (1,8 Felder je Bewegung) galten nicht als toedlich -> Etage 37 verloren.
@@ -535,3 +677,130 @@ class BattleControlTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(LuaRuntime, 'lupa required')
+class AimTests(unittest.TestCase):
+    """01.12. [Nutzer]: Zielwahl. Simulierter Zielcursor 0x0026: Rechts/Links springen zum naechsten/vorigen
+    lebenden Gegnerplatz (DE-Beleg fuer Rechts; Links symmetrisch angenommen, jeder Schritt geprueft)."""
+    ORDER = (5, 2, 0, 3)  # Dekar, Guy, Maxim, Artea
+
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        load = self.lua.eval('function(s) return assert(load(s))() end')
+        self.module = load((LUA/'lufia_battle_control.lua').read_text(encoding='utf-8'))
+        self.model = load((LUA/'lufia_combat_model.lua').read_text(encoding='utf-8'))
+        self.b = bytearray(0x20000)
+        self.b[0xA7A] = 4
+        self.ptrs = {}
+        for i, ident in enumerate(self.ORDER):
+            p = 0xBAD+ident*0xBE
+            self.ptrs[ident] = p
+            self.b[0xA7B+i] = ident
+            put16(self.b, 0xA80+2*i, p)
+            put16(self.b, p+0x11, 100)
+            put16(self.b, p+0x25, 100)
+            self.b[p+0x96:p+0xBA] = b'\xff'*36
+        put16(self.b, self.ptrs[0]+0x66, 0x045)   # Maxim: Todesschwert
+        put16(self.b, self.ptrs[3]+0x66, 0x07D)   # Artea: Todesrute
+        for i in range(4):
+            q = 0x1200+0x60*i
+            put16(self.b, 0x0A6E+2*i, q)
+            self.b[q+0x50] = 18
+            put16(self.b, q+0x11, 60)
+            put16(self.b, q+0x25, 60)
+        self.b[0x24], self.b[0x27], self.b[0x26] = 0x82, 0x80, 0
+        self.held = set()
+        self.events = []
+        ctx = {'read8': lambda a: self.b[a], 'battle': lambda: True, 'frame': self.frame,
+               'emit': lambda k, d: self.events.append((k, d)), 'combat_model': self.model}
+        self.ctl = self.module.new(self.lua.table_from(ctx), None)
+
+    def alive(self):
+        return [i for i in range(4) if self.b[0x1200+0x60*i+0x11] > 0]
+
+    def frame(self, pad):
+        now = {k for k, v in dict(pad.items()).items() if v}
+        for key in now-self.held:
+            al, c = self.alive(), self.b[0x26]
+            if key == 'Right':
+                nxt = [s for s in al if s > c]
+                self.b[0x26] = nxt[0] if nxt else c
+            elif key == 'Left':
+                prv = [s for s in al if s < c]
+                self.b[0x26] = prv[-1] if prv else c
+        self.held = now
+
+    def act(self, ident):
+        put16(self.b, 0xD5, self.ptrs[ident])
+        self.b[0x26] = self.alive()[0]
+        return self.ctl.aim()
+
+    def test_deadly_wielders_spread_and_others_focus(self):
+        got = {i: self.act(i) for i in self.ORDER}
+        self.assertEqual(got[5], got[2])
+        self.assertNotEqual(got[0], got[3])
+        self.assertNotIn(got[5], (got[0], got[3]))
+        self.assertTrue(any(k == 'aim' for k, _ in self.events))
+
+    def test_no_aim_with_single_enemy(self):
+        for i in (1, 2, 3):
+            put16(self.b, 0x1200+0x60*i+0x11, 0)
+        self.assertIsNone(self.act(0))
+
+
+@unittest.skipUnless(LuaRuntime, 'lupa required')
+class KillSpellTests(unittest.TestCase):
+    def test_cheapest_all_kill_spell_against_cores(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        load = lua.eval('function(s) return assert(load(s))() end')
+        module = load((LUA/'lufia_battle_control.lua').read_text(encoding='utf-8'))
+        model = load((LUA/'lufia_combat_model.lua').read_text(encoding='utf-8'))
+        data = load((LUA/'lufia_enemy_actions.lua').read_text(encoding='utf-8'))
+        b = bytearray(0x20000)
+        b[0xA7A] = 1
+        p = 0xBAD+3*0xBE
+        b[0xA7B] = 3
+        put16(b, 0xA80, p)
+        put16(b, p+0x11, 100); put16(b, p+0x25, 100); put16(b, p+0x13, 60); put16(b, p+0x27, 60)
+        for off, v in ((0x29, 50), (0x2B, 60), (0x31, 80), (0x35, 70)):
+            put16(b, p+off, v)
+        b[p+0x96:p+0xBA] = b'\xff'*36
+        b[p+0x96], b[p+0x97] = 0x0A, 0x0B
+        for i in range(2):
+            q = 0x1200+0x60*i
+            put16(b, 0x0A6E+2*i, q); b[q+0x50] = 167; put16(b, q+0x11, 10); put16(b, q+0x25, 10)
+        info = {0x0A: {'id': 0x0A, 'mp': 8, 'name': 'Tornado', 'attack': True, 'all': True, 'target': 0x58},
+                0x0B: {'id': 0x0B, 'mp': 20, 'name': 'Frostfee', 'attack': True, 'all': True, 'target': 0x58}}
+        ctx = {'read8': lambda a: b[a], 'battle': lambda: True, 'frame': lambda pad: None,
+               'spell_info': lambda i: lua.table_from(info[i]) if i in info else None,
+               'combat_model': model, 'enemy_data': data,
+               'enemy_stats': lambda sp: data.stats[sp]}
+        ctl = module.new(lua.table_from(ctx), None)
+        c = ctl.party()[1]
+        pick = ctl.pick_attack_spell(c, 0)
+        self.assertEqual(pick.id, 0x0A)
+        self.assertIn('kills=2/2', pick.element_factor)
+
+
+class HealIpTests(BattleControlTests):
+    """01.12.: Zornangriff "alle wiederbeleben", wenn jemand gefallen ist."""
+    def test_revive_all_ip_when_member_fallen(self):
+        self.ip = {0x1F0: {'class': 'heal_party_full', 'cost': 200}}
+        put16(self.b, PTRS[0]+0x66+2, 0x1F0)   # Maxim: Ruestung mit Regeneration
+        self.b[PTRS[0]+0xBC] = 255              # Zornanzeige voll
+        put16(self.b, PTRS[1]+0x11, 0)          # Dekar gefallen
+        self.make(danger=(0.0, 0))
+        s, c = self.ctl.at_wheel()
+        plan = self.ctl.decide(s, c)
+        self.assertEqual((plan.kind, plan.slot), ('ip', 1))
+        self.assertIn('fallen=1', plan.reason)
+
+    def test_no_heal_ip_when_everyone_fine(self):
+        self.ip = {0x1F0: {'class': 'heal_party_full', 'cost': 200}}
+        put16(self.b, PTRS[0]+0x66+2, 0x1F0)
+        self.b[PTRS[0]+0xBC] = 255
+        self.make(danger=(0.0, 0))
+        s, c = self.ctl.at_wheel()
+        plan = self.ctl.decide(s, c)
+        self.assertTrue(plan is None or plan.kind != 'ip')

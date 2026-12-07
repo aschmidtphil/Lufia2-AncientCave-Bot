@@ -92,3 +92,14 @@ Strategie-Hinweise, **[Community-Strategie]**, nicht gemessen:
 - Etagen-Tafel 71–80: Gorgonen (Gorgonstein, 72–84), Vorsicht vor Erzunholden (72–87), Genies **immer von hinten** angreifen, Endkampf-Ausrüstung fertigstellen.
 - Beobachtungen des Nutzers (29.11.): Läufer kämpfen extrem wenig (Endgegner mit Stufe 29). Hydras/Dinos (Etage 53–60) ziehen nur jede dritte Aktion; sie werden lange umrundet, um von hinten anzugreifen, dann mit Todeswaffe und Eiszauber bekämpft. Figuren mit Todeswaffe greifen andere Ziele an als die übrigen; die übrigen blocken teils. Fast nur Erstschlag-Angriffe.
 - „Slashing“ und R halten zur Bewegungsmanipulation.
+
+## Nachtrag 01.12.2026: AC Reference erneut ausgewertet [Community/US]
+
+- **combat:** Schaden ×(1 + R + R_Ziel + D): hintere Reihe R = −0,25 (Angreifer und Ziel), Blocken D = −0,375 (also ×0,625). Schwäche ×2, Resistenz ×0,5. Flucht: eine Initiative für die ganze Gruppe aus kleinster/größter BEW (Schlafende/Gelähmte/Tote zählen nicht), Gegner normal. ZP-Gewinn `12 + GUT·256·(1−cos(π/2·Schaden/KP))/100`. Kern-Schaden `POWER/10 + 9·DFP_Basis/20`.
+- **weapons:** Todesschwert (Maxim, Etage 4+), Todesrute (5+), Hackebeil (6+): Schatten, **Sofort-Tod 80 %** (AC-Fassung). Dekarschwert IP „Fatal Blow“ = ½ KP; Mythenklinge „Battle Fury“ = ¼ KP.
+- **rings:** Ghost ring / Undead ring verhindern Tod; Mystery ring Schlaf; S-myst ring Schlaf+Stumm. Normale Ringe nur Etage 3–9 (Hipower ring 6–9: ANG 40, STR 40).
+- **rocks:** frühe Steine Etage 5–9 (Eagle, Horse, Lion fang, Bee, Snake, Cancer rock 8–9).
+- **enemies:** Tod: Meuchler (37–39, 12 % → 80 %), Ninja (44–46); Perish: Fiend (51–53, 14 %), Dark Sum'ner (87–98); Destroy: Black Dragon (60–73), Archfiend (73–87), Ice Roge (74–86); Verwirrung/Schlaf: Seirein (52–54), Moray Vine, Venus Fly, Mega Moth (7–11). Drops: Hidora Rock 7,5 % (Sea/High Hidora), Gorgon Rock 7,5 %, Cancer Rock (Cancer 26–30 5 %, Garbost 35–37 10 %).
+- **status:** Schlaf/Lähmung/Verwirrung enden je Runde zu 14 %; Treffer vom Gegner löst Schlaf/Verwirrung zu 20 %, **Treffer von Verbündeten zu 100 %**.
+- **floors:** Schatzraum-Etagen (6,25 %) bis 20 Gegner; Truhen zeilenweise oben links zuerst; Treppe/Start nur in Knotenmitte.
+- **numbers:** Mehrziel-Zauber verteilen Schaden (2 Ziele 57 %, 3 → 50 %, 4 → 44 %, 5 → 41 %).

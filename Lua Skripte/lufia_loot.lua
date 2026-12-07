@@ -22,6 +22,9 @@ end
 local function priority_item(o,c,v)
     if c.kind=='spell' or not (v.priority_items and v.priority_items[c.id]) then return nil end
     if v.priority_once and v.priority_once[c.id] and owned(o,c.id) then return nil end
+    local until_floor=v.priority_until and v.priority_until[c.id]
+    local fl=o.loot_floor or (o.floor_raw and o.floor_raw>1 and o.floor_raw-1) or nil
+    if until_floor and fl and fl>until_floor then return nil end
     return v.priority_items[c.id]
 end
 M.priority_item=priority_item
@@ -60,6 +63,8 @@ function M.value(o,c,v)
         if hf and fl and fl>hf.full then
             value=value*math.max(0,1-(fl-hf.full)/(hf.zero-hf.full))
         end
+        local ml=v.mp_item_late
+        if ml and ml.ids[c.id] and fl and fl>=ml.from then value=value*ml.factor end
         if (c.id==8 or c.id==9) and fallen then value=value+(v.fallen_revive_bonus or 0) end
     end
     return value+(c.blue and v.blue_bonus or 0)
@@ -95,6 +100,20 @@ function M.checklist(o,v)
         local n=0
         for _,id in ipairs(g.items or {}) do if owns_item(o,id) then n=n+1 end end
         for _,id in ipairs(g.spells or {}) do if has_spell(o,id) then n=n+1 end end
+        -- 03.12. [Nutzer, Go-Modus-Blatt]: Rollen zaehlen je einmal (z. B. "Maxim 3x" - er traegt nur eine
+        -- Waffe). Gruppe erfuellt: eines ihrer Items/Zauber vorhanden oder alle Items einer Kombination
+        -- (verfluchte Todeswaffe + Fluchheiler = entfluchte Waffe).
+        for _,grp in ipairs(g.groups or {}) do
+            local ok=false
+            for _,id in ipairs(grp.items or {}) do ok=ok or owns_item(o,id) end
+            for _,id in ipairs(grp.spells or {}) do ok=ok or has_spell(o,id) end
+            for _,combo in ipairs(grp.combos or {}) do
+                local a=#combo>0
+                for _,id in ipairs(combo) do a=a and owns_item(o,id) end
+                ok=ok or a
+            end
+            if ok then n=n+1 end
+        end
         st[name]=n>=(g.n or 1);all=all and st[name]
     end
     for name,ids in pairs(c.any_item or {}) do
@@ -113,6 +132,72 @@ function M.checklist(o,v)
         all=all and st.kapsel
     end
     return all and next(st)~=nil,st
+end
+-- 02.12. [Nutzer + DE-Etagenabzuege]: Schatzraum = Raum mit vielen Truhen (und meist vielen Gegnern).
+-- 1941 Etagen: Truhen liegen verstreut (1707x groesster Haufen = 1 Truhe) oder 5-8 dicht beieinander (119x).
+-- In diesen Raeumen fanden 30.11.-02.12. 16 % der Kaempfe und 6 von 18 Niederlagen statt.
+-- Eine Truhe gehoert dazu, wenn mindestens min_chests Truhen (sie selbst eingeschlossen) hoechstens radius
+-- Felder entfernt liegen; solche Truhen (Abstand <= radius verbunden) bilden einen Raum, Rechteck + margin.
+-- Offene Truhen zaehlen mit (der Raum bleibt ein Raum, auch wenn schon etwas geoeffnet ist).
+function M.treasure_rooms(chests,cfg)
+    cfg=cfg or {}
+    local radius,need,margin=cfg.radius or 6,cfg.min_chests or 4,cfg.margin or 3
+    local pts={}
+    for _,c in ipairs(chests or {}) do
+        if c.valid~=false and c.x and c.y then pts[#pts+1]=c end
+    end
+    local function near(a,b) return math.abs(a.x-b.x)+math.abs(a.y-b.y)<=radius end
+    local member={}
+    for i,p in ipairs(pts) do
+        local n=0
+        for _,q in ipairs(pts) do if near(p,q) then n=n+1 end end
+        member[i]=n>=need
+    end
+    local rooms,seen={}, {}
+    for i=1,#pts do
+        if member[i] and not seen[i] then
+            local room={x1=pts[i].x,x2=pts[i].x,y1=pts[i].y,y2=pts[i].y,n=0,chests={}}
+            local stack={i};seen[i]=true
+            while #stack>0 do
+                local k=table.remove(stack);local p=pts[k]
+                room.n=room.n+1;room.chests[#room.chests+1]=p.index
+                room.x1=math.min(room.x1,p.x);room.x2=math.max(room.x2,p.x)
+                room.y1=math.min(room.y1,p.y);room.y2=math.max(room.y2,p.y)
+                for j=1,#pts do
+                    if member[j] and not seen[j] and near(p,pts[j]) then seen[j]=true;stack[#stack+1]=j end
+                end
+            end
+            room.x1,room.x2,room.y1,room.y2=room.x1-margin,room.x2+margin,room.y1-margin,room.y2+margin
+            rooms[#rooms+1]=room
+        end
+    end
+    return rooms
+end
+function M.in_room(rooms,x,y)
+    for _,b in ipairs(rooms or {}) do
+        if x>=b.x1 and x<=b.x2 and y>=b.y1 and y<=b.y2 then return b end
+    end
+    return nil
+end
+-- 02.12. [Nutzer]: in einen Schatzraum nur fuer "wirklich Unverzichtbares" - Todeswaffe, Dekarschwert, Heilzauber,
+-- Lebezauber -, und jeweils nur, solange wir noch keins davon haben (Gruppe aus der Liste in must_have).
+function M.must_have(o,c,v)
+    local m=v.treasure_room and v.treasure_room.must_have
+    if not m then return false end
+    if c.kind=='spell' then
+        for _,ids in pairs(m.spells_any or {}) do
+            local hit,known=false,false
+            for _,id in ipairs(ids) do hit=hit or id==c.id;known=known or has_spell(o,id) end
+            if hit and not known then return true end
+        end
+        return false
+    end
+    for _,ids in pairs(m.items_any or {}) do
+        local hit,have=false,false
+        for _,id in ipairs(ids) do hit=hit or id==c.id;have=have or owns_item(o,id) end
+        if hit and not have then return true end
+    end
+    return false
 end
 function M.collection_ready(o,v)
     if v.checklist and M.checklist(o,v) then return true end
@@ -186,7 +271,7 @@ function M.choose(o,analysis,memory,v)
     local floor=o.floor_raw..':'..o.signature
     if memory.floor~=floor then
         memory.floor=floor;memory.failed={};memory.target=nil;memory.moves=0;memory.credited={}
-        memory.tour_key=nil;memory.tour=nil
+        memory.tour_key=nil;memory.tour=nil;memory.treasure_rooms=nil
     end
     local ranks={}
     memory.why={}
@@ -215,7 +300,12 @@ function M.choose(o,analysis,memory,v)
     local early=v.early and dungeon_floor<=(v.early.until_floor or 0)
         and not M.collection_ready(o,v) and v.early or nil
     memory.mode=early and 'Fruehphase: alles mitnehmen' or collecting and 'Sammeln' or 'Zuegig absteigen'
+    -- 02.12. [Nutzer] Tiefenmodus (ab deep.from_floor): jeder Kampf kann toedlich sein - nur Truhen
+    -- ohne Gegner am Weg, kurze Umwege; ueberschreibt alle anderen Grenzen.
+    local deep=v.deep and dungeon_floor>=(v.deep.from_floor or math.huge) and v.deep or nil
+    memory.deep=deep~=nil
     local function setting(k)
+        if deep and deep[k]~=nil then return deep[k] end
         if early and early[k]~=nil then return early[k] end
         return not collecting and v.later and v.later[k] or v[k]
     end
@@ -227,6 +317,8 @@ function M.choose(o,analysis,memory,v)
     memory.min_score=setting('min_score')
     local best
     local why_by=memory.why
+    local rooms=v.treasure_room and M.treasure_rooms(o.chests,v.treasure_room) or {}
+    memory.treasure_rooms=rooms
     for _,c in ipairs(o.chests) do
         local route=analysis.chests[c.index]
         local contacts=route and (route.enemies_on or route.on) or 0
@@ -240,6 +332,11 @@ function M.choose(o,analysis,memory,v)
         -- Fluchheiler, Finisher) mit Prioritaets-Umweg/-Bonus; Kontakt erlaubt wie bei blauen Truhen.
         local pi=priority_item(o,c,v)
         local prio_item=pi~=nil and pi>=(v.priority_item_min or math.huge)
+        -- 02.12. Schatzraum: nur Unverzichtbares; das dann wie ein Prioritaetsitem (Umweg, Kontakt bei guter
+        -- Gesundheit erlaubt) - sonst scheiterte es an den vielen Gegnern im Raum.
+        local in_treasure=#rooms>0 and c.x and M.in_room(rooms,c.x,c.y)~=nil
+        local must=in_treasure and M.must_have(o,c,v)
+        if must then prio_item=true end
         -- 24.11. [Nutzer]: in einer Notlage (gefallen oder unter den Gesundheitsgrenzen) sind alle Heilitems
         -- Nachschub: Kraft-Traenke 2-4, Heiltrank 8, Heilsirup 9; MP-Items 5-7, wenn jemand einen Heilzauber
         -- kennt. Vorher zaehlten nur 2-4 (und 8 nur mit Gefallenen) - Lauf 210046 liess so Heilsirup liegen.
@@ -266,6 +363,7 @@ function M.choose(o,analysis,memory,v)
         if not c.valid then why='invalid'
         elseif c.open then why='open'
         elseif memory.failed[c.index] then why='failed'
+        elseif in_treasure and not must then why='treasure_room'
         -- 29.11. [Nutzer + Community]: Etage 1..skip_until_floor nur blaue Truhen, fehlende
         -- Prioritaetszauber/-items und Notfall-Nachschub.
         elseif v.skip_until_floor and dungeon_floor<=v.skip_until_floor
@@ -273,6 +371,7 @@ function M.choose(o,analysis,memory,v)
                 -- 30.11. [Nutzer]: auf den ersten Etagen auch Ringe mitnehmen.
                 or v.early_rings and c.kind~='spell' and v.is_ring and v.is_ring(c.id)) then why='early_skip'
         elseif not route or not route.path then why='no_route'
+        elseif deep and contacts>0 and not must then why='deep_enemies'
         elseif not (healthy or safe_recovery) then why='health'
         elseif not route.detour or route.detour>((priority or prio_item) and v.priority_spell_detour or setting('max_detour')) then why='detour'
         elseif contacts>setting('max_enemy_tiles') and not (prio_item and healthy) then why='enemies_on_route'

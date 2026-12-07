@@ -370,7 +370,7 @@ class EquipmentValuationTests(unittest.TestCase):
 
     def test_dekar_blade_first_copy_then_duplicate(self):
         party = [(0, {}), (5, {}), (1, {}), (3, {})]
-        self.assertEqual(self.value(self.obs(party), 0x054), (100, 'override_first'))
+        self.assertEqual(self.value(self.obs(party), 0x054), (600, 'override_first'))  # 01.12.: 600
         self.assertEqual(self.value(self.obs(party, {0x054: 1}), 0x054), (2, 'override_owned'))
         self.assertEqual(self.value(self.obs([(0, {}), (1, {}), (3, {})]), 0x054), (2, 'no_wearer_in_party'))
 

@@ -209,7 +209,16 @@ function M.new(ctx,options)
         local changed=false
         local actor=current_actor()
         local function open() b.window=b.window or {hit={},enemy_hit=false,actors={},damage=0,max_hit=0} end
-        for _,c in ipairs(party()) do
+        -- 03.12. [Logs]: Bei einer Niederlage setzt das Spiel die Gruppe am Hoehleneingang zurueck,
+        -- bevor finish() liest; nur 40 von 117 toedlichen Kaempfen landeten als Niederlage im
+        -- Gedaechtnis. Daher merken: lagen waehrend des Kampfes alle gleichzeitig am Boden?
+        local now_party=party()
+        if #now_party>0 then
+            local alive=0
+            for _,c in ipairs(now_party) do if not c.down then alive=alive+1 end end
+            if alive==0 then b.all_down=true end
+        end
+        for _,c in ipairs(now_party) do
             local old=b.prev_party[c.id]
             if old and c.hp~=old.hp then
                 changed=true
@@ -257,14 +266,16 @@ function M.new(ctx,options)
         local now_party=party()
         local down,alive=0,0
         for _,c in ipairs(now_party) do if c.down then down=down+1 else alive=alive+1 end end
-        if wiped==nil then wiped=#now_party>0 and alive==0 end
+        if wiped==nil then wiped=(#now_party>0 and alive==0) or b.all_down==true end
+        if wiped and down==0 then down=#b.party end
         local frac=b.party_damage/b.party_max
         local n=#b.species
         local counts={}
         for _,id in ipairs(b.species) do counts[id]=(counts[id] or 0)+1 end
         -- 26.11.: Fluchten nicht ins Gedaechtnis (sonst verduennt der kleine Schaden die Gefahr
         -- und der Trupp gilt bald nicht mehr als toedlich).
-        for id,c in pairs(reason=='fled' and {} or counts) do
+        -- 03.12.: Eine gescheiterte Flucht mit Niederlage zaehlt trotzdem (Glanzdrachen, Etage 94).
+        for id,c in pairs((reason=='fled' and not wiped) and {} or counts) do
             local share=c/n
             local m=self.memory[id] or {battles=0,dmg=0,aoe=0,actions=0,max_hit=0,wipes=0,floors=0,name=''}
             m.battles=m.battles+1

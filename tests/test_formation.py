@@ -58,6 +58,21 @@ class DeadlyWeaponPlanTests(unittest.TestCase):
         self.assertEqual((plan[1].char_id, plan[1].slot, plan[1].to, plan[1]['from']),
                          (3, 1, 0x07D, 0x080))
 
+    def test_deadly_sword_goes_to_maxim_in_parallel(self):
+        # 01.12. [Nutzer]: so vielen wie moeglich eine Todeswaffe anlegen - Todesschwert an Maxim.
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        m = lua.execute((LUA/'lufia_item_data.lua').read_text(encoding='utf-8'))
+        plan = lua.eval('''function(m)
+            local items={[0x07D]={id=0x07D,slot=1,cursed=true,members=0xFF,stats={atp=0}},
+                [0x045]={id=0x045,slot=1,cursed=true,members=0xFF,stats={atp=20}},
+                [0x080]={id=0x080,slot=1,cursed=false,members=0xFF,stats={atp=100}}}
+            local function member(id,w) return {id=id,valid=true,equipment={{id=w},{id=0},{id=0},{id=0},{id=0},{id=0}}} end
+            local o={party={member(5,0),member(2,0),member(0,0x080),member(3,0x080)},inventory={[0x07D]=1,[0x045]=1}}
+            return m.plan_team(items,o,{weights={atp=1}})
+        end''')(m)
+        got = sorted((plan[k].char_id, plan[k].to) for k in range(1, len(plan)+1))
+        self.assertEqual(got, [(0, 0x045), (3, 0x07D)])
+
     def test_not_swapped_over_cursed_weapon_or_existing_deadly(self):
         self.assertEqual(len(self.run_plan(0x080, True)), 0)
         self.assertEqual(len(self.run_plan(0x07D)), 0)

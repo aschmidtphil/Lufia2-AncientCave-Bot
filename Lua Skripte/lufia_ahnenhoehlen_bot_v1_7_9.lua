@@ -65,15 +65,41 @@ local CFG = {
     STOP_ON_EXIT_COORD = true, -- Ausgangs-Teleporter nach Tod (3,7), empirisch
     ENEMY_AVOIDANCE = true, -- nur nachweislich aktive Actor-Slots 8..39
     -- 29.11. Messmodus Zielwahl [Nutzer]: jeder 3. Standardangriff gegen >=2 Gegner mit einmal Rechts.
-    MEASURE_TARGETS = true,
+    -- 01.12.: Messung abgeschlossen (Zielcursor = Gegnerplatz, DE-Laeufe 30.11./01.12.) -> aus, Zielwahl an.
+    MEASURE_TARGETS = false,
+    -- 01.12. [Nutzer + AC Reference]: Kampfmodell. SMART_TARGETS: Todeswaffen je ein anderer voller Gegner,
+    -- die uebrigen gemeinsam ein freier. KILL_SPELLS: billigster Zauber, der alle toetet. COMBAT_MODEL: Gegner-
+    -- aktionen/-werte und Formeln auch fuer die Gefahr (Ausweichen/Flucht).
+    COMBAT_MODEL = true,
+    SMART_TARGETS = true,
+    KILL_SPELLS = true,
+    -- Modell schaetzt gegenueber dem gelernten Gedaechtnis etwa 3-5x hoeher (Plausibilitaetsvergleich 01.12. mit
+    -- angenommenen Gruppenwerten) -> bis zur Kalibrierung mit echten party_stats nur extreme Trupps (z. B. drei
+    -- Hydras, Golddrache, Erzunhold) als toedlich; Sofort-Tod-Gegner ueber DANGER_MODEL_DEATH.
+    DANGER_MODEL_DEADLY = 1.20,  -- berechneter Kampfverlust (Anteil Max-KP) ab dem ein Trupp als toedlich gilt
+    DANGER_MODEL_DEATH = 0.50,   -- ... oder Wahrscheinlichkeit eines Sofort-Tods im Kampf
     MEASURE_TARGET_EVERY = 3,
     AUTO_FORMATION = true, -- 29.11. [Nutzer]: Dekar/Guy vorne, Maxim/Artea hinten (Menue Gruppe)
     PREDICT_RELATIVE_ENEMIES = true, -- 29.11.: Muster 0x1E/0x0D - naechstes Feld aus dem eigenen Schritt
+    -- 02.12. [Nutzer]: Ueberraschungen vermeiden - Gegner, die mit unserer naechsten Aktion ziehen, bekommen fuer den
+    -- ersten Schritt ein Feld mehr Abstand (Stufen 2/1; Stufe 0 unveraendert = Rueckfall). Muster, die in Naehe auf
+    -- uns zulaufen [AC encounters: 0x13/0x17 <=3, 0x1C <=4, 0x28/0x29 <=2, 0x2C <=3, 0x0F 24,6 %, 0x16, 0x0C
+    -- Ninja/Meuchler], gelten innerhalb AMBUSH_TOWARD_RANGE immer als Zieher (Zeitgeber dort unbelegt).
+    AMBUSH_GUARD = true,
+    AMBUSH_TOWARD_PATTERNS = {[0x13]=true,[0x17]=true,[0x1C]=true,[0x28]=true,[0x29]=true,[0x2C]=true,[0x0F]=true,
+        [0x16]=true,[0x0C]=true,[0x10]=true},
+    AMBUSH_TOWARD_RANGE = 4,
     -- 29.11. [Nutzer + ref.ancientcave.net]: Art -> gewuenschtes Drop-Item. Aquahydra (151, Etage 53-55) und
     -- Powerhydra (152, Etage 58-60) lassen Hydrastein 0x174 (+20 BEW) mit 7,5 % fallen.
     -- 30.11. [Video-Tafeln 31-40/71-80]: Garbost 84 -> Krebsstein 0x16E (Etage 35-37), Gorgone 177 ->
     -- Gorgonstein 0x17F (72-84), wie Hydras -> Hydrastein.
-    HUNT_DROP_TARGETS = {[151]=0x174,[152]=0x174,[84]=0x16E,[177]=0x17F},
+    -- 01.12. [AC Reference Drops]: auch Cancer 83 (Etage 26-30, 5 %) laesst den Krebsstein fallen.
+    HUNT_DROP_TARGETS = {[151]=0x174,[152]=0x174,[84]=0x16E,[83]=0x16E,[177]=0x17F},
+    -- 02.12. [Nutzer]: Hydras nur jagen mit Eiszauber, 2 angelegten Todeswaffen und allen Figuren mit vollen KP
+    -- vor dem Kampf (und Hydrastein fehlt); dann im Kampf keine Flucht. Sonst nicht jagen, Flucht wie ueblich.
+    FARM_STRICT_SPECIES = {[151]=true,[152]=true},
+    FARM_MIN_DEADLY_WEAPONS = 2,
+    FARM_ICE_MIN_MP = 8,
     REMEMBER_BATTLE_EDGES = true, -- fuehrt nach einer Flucht nicht wieder in dieselbe Begegnung
     MAX_REPEAT_ENCOUNTERS = 1, -- danach Kante fuer restliche Etage sperren
     -- EXPERIMENT: Bei Erstkontakt A statt Flucht. In BizHawk testen!
@@ -137,6 +163,43 @@ local CFG = {
     CHECKPOINT_PREFIX = ((os and os.getenv and os.getenv('USERPROFILE')) or '.')
         ..'\\Desktop\\BizHawk\\SNES\\State\\Lufia (Germany).'..((os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 'TestEtage' or 'Etage'),
     FAST_ENEMY_MIN = 20,
+    -- 05.12. Speicherstaende fuer den Endkampf (BizHawk-State-Ordner, nicht im Repo). 07.12. korrigiert: Spiel-Etage =
+    -- IPF.floor() (RAM-1, Bossraum 99). Speichern auf BOSS_SAVE_FROM..98 und bei Ankunft im Bossraum (99); dort
+    -- kaempft der Bot mit BOSS_LOGIC direkt, ohne BOSS_LOGIC endet der Lauf.
+    BOSS_SAVE = true,
+    BOSS_SAVE_FLOOR = 99,
+    BOSS_SAVE_FROM = 97,       -- 06.12. [Nutzer]: auch auf 97 speichern (selbst IP farmen und Boss ueben)
+    -- 06.12. [Nutzer]: Endkampf-Uebung ab dem Speicherstand Etage 99: Fluchheiler, Boss-Ausruestung, Reste ans
+    -- Kapselmonster, BOSS_WALK_STEPS Felder hoch, Dialog mit A, Kampf mit Schadenszaehler; danach Laufende.
+    BOSS_LOGIC = true,
+    BOSS_WALK_STEPS = 27,
+    -- Dialog vor dem Kampf [Nutzer]: 3 s warten, A, 1 s, A, 2 s, A, 2 s, A, 1 s, A; danach bis zu 3x (1 s, A).
+    BOSS_DIALOG = {180,60,120,120,60},
+    BOSS_DIALOG_EXTRA = 3,
+    -- 06.12. [Nutzer]: Dekar gibt ab dieser Etage (RAM/Spielzaehlung) keine Zornpunkte mehr aus (Dekarschwert beim Boss).
+    IP_SAVE_DEKAR_FROM = 80,
+    -- 06.12. [Nutzer]: IP-Farmen vor dem Endgegner. Auf Etage IPFARM_FROM..IPFARM_TO (Spielzaehlung) einen gut
+    -- erreichbaren, isolierten Trupp aus genau IPFARM_GROUP Rostdrachen (Art IPFARM_SPECIES, Nutzer: "Kupferdrachen")
+    -- angreifen (nicht im Schatzraum, kein zweiter Trupp daneben - wie die Jagd). Im Kampf: einen Drachen besiegen,
+    -- dann blocken alle; Gruppenheilung, wenn jemand unter IPFARM_HEAL (Anteil) faellt - Dekar erst unter
+    -- IPFARM_DEKAR_HP KP, solange seine Anzeige nicht voll ist (je weniger KP, desto mehr Zorn). Sind alle Anzeigen
+    -- voll (oder keine Heil-MP mehr, oder jemand gefallen): Drachen besiegen, ohne Zorn. Danach spart die ganze
+    -- Gruppe ihren Zorn fuer den Endgegner.
+    IPFARM = true,
+    IPFARM_FROM = 96,
+    IPFARM_TO = 98,
+    IPFARM_SPECIES = 161,
+    IPFARM_GROUP = 2,               -- hoechstens so viele Drachen; 1 geht auch [Nutzer]
+    IPFARM_GROUP_MIN = 1,
+    -- [Nutzer]: ab dieser Etage bei 2 lebenden Drachen nur mit EINER Todeswaffe angreifen (beide toeten = kein Farmen);
+    -- darunter ab Runde 2 mit beiden, wenn alle gesund sind (zwei Flaechenangriffe waeren zu gefaehrlich).
+    IPFARM_CAREFUL_FROM = 98,
+    IPFARM_MAX_FIGHTS = 3,
+    IPFARM_READY_HP = 0.70,
+    IPFARM_HEAL = 0.55,
+    IPFARM_DEKAR_HP = 300,
+    BOSS_SAVE_PREFIX = ((os and os.getenv and os.getenv('USERPROFILE')) or '.')
+        ..'\\Desktop\\BizHawk\\SNES\\State\\Lufia (Germany).Boss_Etage',
     EQUIP_INTERVAL_FLOORS = 3,
     -- 12.11.: Ringe/Steine nach Optimal (Optimal selbst laesst Slot 5/6 aus). Itemdaten aus
     -- CARTROM (nur lesen), im Spiel gegen getragene Ausruestung validiert. Menuepfad aus der
@@ -155,6 +218,11 @@ local CFG = {
     HEAL_TILE_PARTY = 0.75,    -- Lebende unter 75 % Gesamt-KP ...
     HEAL_TILE_MEMBER = 0.50,   -- ... oder ein Lebender unter 50 %
     HEAL_TILE_MAX_STEPS = 90,  -- hoechstens so viele Schritte bis zum Feld
+    -- 05.12. [Nutzer, Serie 5 Lauf 6 Etage 67/68: 2 Kaempfe fuer ein Heilfeld]: ab Etage HEAL_TILE_SAFE_FROM (Spielzaehlung)
+    -- nur noch ohne Gegner nahe am Weg (HEAL_TILE_ENEMY_GAP Felder) und nur, wenn kein Heilzauber bezahlbar ist.
+    -- Davor (Etage 1-30) wie bisher, auch mit Kampfrisiko.
+    HEAL_TILE_SAFE_FROM = 31,
+    HEAL_TILE_ENEMY_GAP = 2,
     -- 14.11. Gegnerjagd in der Fruehphase [Strategie, Nutzerwunsch]: bei guter Gesundheit
     -- nahe Gegner gezielt angreifen, um frueh Erfahrung zu sammeln. Begrenzte Zuege je
     -- Ziel/Etage; bei einem Schleifensignal ruht die Jagd fuer den Rest der Etage.
@@ -185,9 +253,11 @@ local CFG = {
     -- 20261115_163609]; 170 = weiterer Core [US-Tabelle, Hypothese].
     HUNT_CORES = true,
     HUNT_CORE_IDS = {167,168,169,170},
+    HUNT_CORE_IDS_SET = {[167]=true,[168]=true,[169]=true,[170]=true},
     HUNT_CORE_MAX_STEPS = 90,      -- auch weiter entfernte Klotzgegner anlaufen
     HUNT_CORE_MAX_MOVES_TARGET = 70,
     HUNT_CORE_MAX_MOVES_FLOOR = 250,
+    HUNT_CORE_NEVER_GIVE_UP = 4,   -- 02.12.: Kloetze so nahe (Manhattan) nie wegen Zugzahl aufgeben
     HUNT_CORE_PARTY = 0.50,        -- niemand K.O., Gruppe mindestens 50 % ...
     HUNT_CORE_MEMBER = 0.30,       -- ... jedes Mitglied mindestens 30 %
     -- 15.11. Raeummodus (Nutzerwunsch, Strategie): bis zu dieser echten Dungeon-Etage jede
@@ -239,6 +309,8 @@ local CFG = {
     -- Die Schwellen oben (60 % / 35 % -> 75 %) gelten nur noch fuer KP-Traenke.
     SPELL_TARGET_FRACTION = 0.90,
     POTION_NO_SPELL_THRESHOLD = 0.90, -- 24.11.: ohne Heilzauber in der Gruppe; nil = aus
+    MIRACLE_MP_BELOW = 0.20,          -- 05.12. [Nutzer]: Heilsirup fuellt MP eines Heilkundigen unter 20 % auf ...
+    MIRACLE_MP_MIN_STOCK = 4,         -- ... wenn mindestens so viele im Beutel sind (Rest bleibt zum Beleben)
     MIRACLE_HEAL_BELOW = 0.25,        -- 24.11.: Heilsirup auf Lebende unter 25 %, wenn nichts anderes heilt
     KRAFTWASSER_MIN_MISSING = 30,     -- 25.11.: Kraftwasser nur bei >= 30 fehlenden KP (oder kritisch)
     -- 15.11. [Strategie, Nutzerwunsch]: ab dieser echten Hoehlenetage nach jedem Kampf alle
@@ -289,7 +361,13 @@ local CFG = {
     CAREFUL_SPECIES = {[35]=true,[26]=true,[78]=true,[79]=true,[80]=true,[81]=true,[93]=true,[94]=true,
         [179]=true,[178]=true,[185]=true,[149]=true,[156]=true,[154]=true,[23]=true,
         -- 30.11. [Video-Tafel 71-80]: "Always back-attack Genies" -> Genies 14-17 nicht frontal (wie gefaehrlich).
-        [14]=true,[15]=true,[16]=true,[17]=true},
+        [14]=true,[15]=true,[16]=true,[17]=true,
+        -- 01.12. [AC Reference enemies.htm, Aktionen]: Fiend 22 (Perish 14 %, 51-53), Seirein 32 (Verwirrung/Schlaf,
+        -- 52-54), Thunderbeast 36 (Thunderstorm 450), Venus Fly 105 / Moray Vine 106 (Verwirrung/Koma), Black
+        -- Dragon 160 (Destroy 24 %, 60-73), Ice Roge 173 (Destroy 18 %, 74-86).
+        [22]=true,[32]=true,[36]=true,[105]=true,[106]=true,[160]=true,[173]=true,
+        -- 02.12. [DE-Lauf 085120, Etage 7: 4x Mimic von der Seite, Gruppe tot]: Mimic 171 (Etage 7-9).
+        [171]=true},
     DANGER_DEADLY_WIPES = 0.30,
     DEADLY_GUARD_LIMIT = 40,
     -- 26.11. [Nutzer, Lauf 134433 Etage 31]: Ein toedlicher Trupp stand im einzigen Gang; 14x Ausweichen,
@@ -302,6 +380,22 @@ local CFG = {
     -- FLEE_MAX_PER_FLOOR erfolgreiche Fluchten je Etage, danach wird gekaempft.
     FLEE_DEADLY = true,
     FLEE_MAX_TRIES = 3,
+    -- 05.12. [Nutzer]: ab FLEE_LONELY_FROM leben nur noch Guy und/oder Dekar -> fliehen (B am Rad der ersten Eingabe,
+    -- Unten halten + A), danach beleben/heilen und neu versuchen; allein oder zu zweit haben sie kaum eine Chance.
+    -- Unabhaengig von FLEE_DEADLY.
+    FLEE_LONELY = true,
+    FLEE_LONELY_FROM = 60,
+    -- 05.12. [Nutzer]: ab Etage FLEE_IMMUNE_FROM (Spielzaehlung = RAM 7F:E696) vor Trupps mit Sofort-Tod-immunen Arten
+    -- (Hoellenbote, Nosferato, Hades, Geisterkahn; Kloetze ausgenommen) fliehen und sie danach umgehen - nur mit
+    -- mindestens 2 angelegten Todeswaffen (darauf beruhen die Regeln fuer die tiefen Etagen). Aussichtslos (Flucht
+    -- misslungen, derselbe Trupp an derselben Stelle, kein Wegkommen, Fluchtgrenze) -> alles raushauen (allout).
+    FLEE_IMMUNE = true,
+    FLEE_IMMUNE_FROM = 68,
+    FLEE_IMMUNE_MAX_PER_FLOOR = 4,
+    FLEE_IMMUNE_BAN = 200,     -- danach diesen Trupp so viele Aktionen nicht mehr anlaufen
+    -- 06.12. [Nutzer]: spaetestens beim dritten Kampf gegen denselben Trupp (Feld-Slot) auf der Etage
+    -- alles raushauen und nicht mehr fliehen (Toedlich-/Immun-Flucht; die Rettungsflucht Guy/Dekar bleibt).
+    ALLOUT_AFTER_FIGHTS = 2,
     FLEE_MAX_PER_FLOOR = 3,
     FLEE_B_SETTLE = 30,
     -- 26.11. [DE, Lauf 173118 Etage 39, 3x Hysterior]: Die Flucht gelang jedes Mal, dauerte aber ~1000
@@ -309,8 +403,134 @@ local CFG = {
     FLEE_RESOLVE_MAX = 2400,
     -- [Nutzer]: nach der Flucht erst ein paar Schritte weg vom Trupp, dann heilen - sonst sofort
     -- wieder Kontakt (Schleife). Fluchtkontakte zaehlen nicht fuer ATTACK_MAX_SAME_EDGE.
-    FLEE_RETREAT_STEPS = 4,
+    FLEE_RETREAT_STEPS = 5,
+    -- 02.12. [Nutzer]: nach gelungener Flucht ist die erste Bewegung frei (der Trupp zieht dabei nicht).
+    -- Mindestens FLEE_RETREAT_MIN Schritte weg (nie neben einen Gegner, kein Gras, keine Treppe), weiter bis
+    -- kein Gegner naeher als FLEE_RETREAT_SAFE steht (hoechstens FLEE_RETREAT_STEPS), dann Menue/Heilen.
+    FLEE_RETREAT_MIN = 3,
+    FLEE_RETREAT_SAFE = 3,
     DEADLY_ROUTE_PENALTY = 60,
+    -- 02.12. [Nutzer: "wie die Speedrunner kaum kaempfen" + Raeume mit vielen Truhen meiden]: Schatzraeume
+    -- (lufia_loot.treasure_rooms, Einstellungen in lufia_loot_values.treasure_room) - Truhen dort nur fuer
+    -- Unverzichtbares, keine Jagd dort, Wege hindurch kosten TREASURE_ROOM_ROUTE_PENALTY Schritte extra
+    -- (gilt nicht, wenn das Ziel selbst im Raum liegt, z. B. die Treppe).
+    TREASURE_ROOM_AVOID = true,
+    TREASURE_ROOM_ROUTE_PENALTY = 40,
+    -- 02.12. [Nutzer: "vermeiden, dass zwei Gegner ihn beruehren"; DE-Laeufe 30.11.-02.12.: Kaempfe hoechstens 2
+    -- Schritte nach dem vorigen = 15 % aller Kaempfe, aber 9 von 18 Niederlagen]. Fuehrt der naechste Schritt
+    -- neben/in einen Trupp und steht ein zweiter hoechstens MULTI_GUARD_RANGE Felder von diesem Feld entfernt:
+    -- nicht gehen (Kante kurz sperren, ggf. einmal schwingen, neu planen). Kein Jagdziel mit einem zweiten Trupp
+    -- in dieser Naehe. Je Trupp MULTI_GUARD_PER_GROUP, je Etage MULTI_GUARD_LIMIT Mal - danach wie bisher.
+    MULTI_GUARD = true,
+    MULTI_GUARD_RANGE = 3,
+    MULTI_GUARD_PER_GROUP = 5,
+    MULTI_GUARD_LIMIT = 40,
+    -- 02.12. [Nutzer: "Bewegungsmuster kennen und grob vorhersagen; einzelnen Gegnern sicher ausweichen oder relativ gut
+    -- einen Kampf von hinten beginnen"]. lufia_enemy_motion.lua sagt je Muster die naechsten Zuege voraus (DE 199.866
+    -- Schritte: vorhergesagte Kontaktrate je Muster ~ gemessene). Steht ein Gegner hoechstens DODGE_TRIGGER (Chebyshev)
+    -- entfernt, werden alle Aktionsfolgen der Laenge DODGE_H (4 Schritte + Schlag/Warten) bewertet: Kampfkosten
+    -- DODGE_COST je Kontakt + DODGE_BAD_W x Ueberraschungsgrad (Blicktabelle 7F..80), minus DODGE_PROGRESS_W je Schritt
+    -- naeher am Ziel. Jagdziel: Kontakt erwuenscht (DODGE_WANT_COST), am liebsten von hinten. Weicht nur ab, wenn der
+    -- geplante Schritt mindestens DODGE_MIN_RISK Kontaktgefahr hat und die Alternative um DODGE_MARGIN besser ist.
+    -- 05.12. [Nutzerplan Schritt 2] Gemeinsame Gegner-Skript-VM (lufia_enemy_vm.lua) NUR BEOBACHTEND: Steht ein
+    -- Gegner hoechstens EVM_RANGE entfernt, rechnet die VM die naechste Aktion vorher und prueft sie danach
+    -- (Rueckblick bis EVM_K Aktionen). Ergebnis als Ereignisse evm_floor / evm_miss / evm_unknown, Zeit im
+    -- Leistungsprotokoll (evm). Entscheidungen des Bots bleiben unveraendert.
+    EVM_LOG = true,
+    EVM_RANGE = 7,
+    EVM_K = 6,
+    EVM_MISS_PER_FLOOR = 8,
+    -- 05.12. [Nutzer: "Ausweichen viel praeziser machen"] Ausweichen mit der exakten VM statt des Wahrscheinlichkeits-
+    -- modells (Rueckfall auf lufia_enemy_motion.lua, wenn die VM fehlt). Steht ein wacher Gegner (oder das
+    -- Erscheinungsziel eines verschwundenen) hoechstens DODGE_VM_TRIGGER entfernt, werden alle Folgen aus 4 Schritten
+    -- und Schlag/Warten ueber DODGE_VM_H Aktionen exakt durchgerechnet (Gemessen offline: H=4 ~70 ms bei 12 wachen
+    -- Gegnern, H=5 ~0,5 s). Abweichen nur, wenn die Alternative um DODGE_VM_MARGIN besser ist (1 Schritt Fortschritt =
+    -- DODGE_PROGRESS_W). Sagt die VM fuer den gewaehlten Schritt keinen Kampf voraus, sperren ihn Toedlich-/Zwei-Trupp-
+    -- Wache nicht mehr (die rechnen mit Standbild-Lagen).
+    DODGE_VM = true,
+    DODGE_VM_H = 4,
+    DODGE_VM_HUNT_H = 5,
+    DODGE_VM_TRIGGER = 6,
+    DODGE_VM_MARGIN = 0.2,
+    DODGE_VM_MAX_NODES = 1500,
+    DODGE_VM_UNSURE = 0.5,
+    DODGE_VM_NEAR2 = 0.3,      -- je wachem Gegner <= 2 Felder am Ende der Folge (Abstand halten)
+    DODGE_VM_NEAR3 = 0.1,      -- ... <= 3 Felder
+    DODGE_VM_LIMIT = 400,      -- Ausweichschritte je Etage
+    DODGE_VM_NO_PROGRESS = 6,  -- Ausweichschritte ohne neuen Bestabstand zum Ziel, dann: Gegner im Weg
+    -- 05.12. [Nutzer, Serie F1 Lauf 3 Etage 91: Erstschlag-Anlauf von der Toedlich-Wache 10x gesperrt -> ueberrascht ->
+    -- Tod. "Drei Methoden: a) ausweichen, b) von hinten angreifen, c) reinlaufen und kaempfen, moeglichst nicht
+    -- ueberrascht"]. Stufen nach Aktionen ohne Fortschritt (N = DODGE_VM_NO_PROGRESS):
+    --   a) bis N: ausweichen ohne Kampf; bis N+DODGE_VM_DETOUR: Kante zum Gegner sperren -> Weg aussen herum;
+    --   b) bis 2N Erstschlag von hinten (7F), bis 3N auch halb von hinten (3F); ein begonnener Anlauf wird
+    --      durchgezogen, solange die VM ihn noch fuer moeglich haelt;
+    --   c) danach: kaempfen, dabei die guenstigste Kontaktklasse waehlen (hoechstens N Schritte Umweg/Warten).
+    -- Unvermeidbar (jede Folge fuehrt in einen Kampf) oder Gegner steht still (DODGE_VM_STILL Entscheidungen): sofort b.
+    DODGE_VM_DETOUR = 3,
+    DODGE_VM_STILL = 4,
+    DODGE_VM_COMMIT_MAX = 12,  -- hoechstens so viele Schritte je begonnenem Anlauf
+    DODGE_VM_COMMIT_SLACK = 3, -- Anlauf verloren, wenn er so viele Schritte laenger dauert als geplant
+    DODGE_VM_ENGAGE_BAN = 40,  -- nach abgebrochenem Anlauf diesen Gegner so viele Aktionen nicht mehr anlaufen
+    DODGE_VM_FORCE_C = 15,     -- nach Schleifenschutz so viele Aktionen direkt Stufe c (kein Ausweichen/Anlauf)
+    -- 05.12. [Nutzer, Regeln nach Serie 3]: allen Gegnern ausweichen (ausser Jagdzielen); Stufe b sofort nur, wenn ein
+    -- Gegner den einzigen Weg versperrt oder Maxim eingekesselt ist, sonst erst nach PATIENCE*N Entscheidungen ohne Fortschritt.
+    DODGE_VM_PATIENCE = 4,
+    -- 05.12. Serie 4: 40 von 65 Stufe-c-Kaempfen folgten auf den Schleifenschutz (Pendeln beim Ausweichen erzwang
+    -- nach 6 Feldwechseln Stufe c, bevor Stufe b einen Erstschlag versuchen konnte). Waehrend die VM ausweicht (letzte
+    -- Ausweich-Entscheidung hoechstens DODGE_VM_GUARD_GAP Aktionen her) und ihre Stufen noch nicht ausgeschoepft
+    -- sind, greift der Schleifenschutz nicht ein - die Stufenzaehler beenden das Hin und Her sicher.
+    DODGE_VM_GUARD_GAP = 4,
+    DODGE_VM_GUARD_SKIPS_MAX = 150, -- je Etage hoechstens so oft (Absicherung bei staendig wechselnden Zielen)
+    -- Greift er doch: hoechstens so oft sicher warten (Warten ist fuer ihn kein Feldwechsel), dann hineinlaufen.
+    DODGE_VM_FORCED_WAITS = 8,
+    -- Toedlich-/Zwei-Trupp-Wache (Standbild-Regeln von vor der Vorhersage) bei aktiver VM aus [Nutzer 05.12.:
+    -- "das toedlicher-Trupp-Zeug sind Altlasten"]. Ohne VM (Rueckfall) gelten sie weiter.
+    VM_REPLACES_GUARDS = true,
+    HUNT_PAUSE_AFTER_LOOP = 30, -- Schleifenschutz pausiert die Jagd nur so viele Aktionen (statt fuer die Etage)
+    HUNT_PAUSES_MAX = 3,        -- danach Jagd fuer die Etage aus
+    -- 05.12. [Nutzer: "Kaempfe moeglichst von hinten beginnen", optional] Jagdziele (Kloetze, Hydras, Krebse) werden
+    -- nur im geraden Anlauf in den Ruecken angegriffen (Klasse 7F = sicherer Erstschlag [US-Decomp 7F:F8A1; DE
+    -- 220224: 6/6 Erstschlaege]), nach FIRST_STRIKE_PATIENCE Jagdzuegen auch halb von der Seite (3F, 50 %).
+    -- Unvermeidbare Kaempfe: Kontaktklasse wird staerker gewichtet. Steht ein Gegner wirklich im Weg (Ausweichen
+    -- bringt keinen Fortschritt mehr), greift Maxim ihn entschlossen an - moeglichst von hinten.
+    FIRST_STRIKE = true,
+    FIRST_STRIKE_PATIENCE = 20,
+    FIRST_STRIKE_BAD_W = 4.0,
+    -- 05.12. [Nutzer: Hydrasteine/Krebssteine farmen] Farmziele (HUNT_DROP_TARGETS) auch im Tiefenmodus jagen
+    -- (Hydras weiter nur unter FARM_STRICT-Bedingungen: Eiszauber, 2 Todeswaffen, volle KP).
+    FARM_IN_DEEP = true,
+    DODGE = true,
+    DODGE_TRIGGER = 4,
+    DODGE_RANGE = 7,
+    DODGE_H = 3,
+    DODGE_COST = 1.0,
+    DODGE_BAD_W = 2.0,
+    DODGE_WANT_COST = -1.5,
+    DODGE_PROGRESS_W = 0.15,
+    DODGE_WAIT_COST = 0.05,
+    DODGE_MIN_RISK = 0.10,
+    DODGE_MARGIN = 0.15,
+    DODGE_LIMIT = 80,     -- je Etage
+    DODGE_PER_TILE = 2,   -- je Feld und Etage (Pendelschutz; 4 loeste den Schleifenschutz aus)
+    -- 02.12. [DE Session 180637 E3, Wandlaeufer 31 im Gang]: Ausweichschritte ohne neuen Bestabstand zum Ziel
+    -- hoechstens so oft, danach durchgehen; meldet der Schleifenschutz Pendeln, ruht das Ausweichen so viele Aktionen.
+    DODGE_NO_PROGRESS = 3,
+    DODGE_PAUSE_AFTER_LOOP = 30,
+    -- 02.12. [Nutzer]: Tiefenmodus ab Etage 70 - "jeder Kampf koennte unser Ende bedeuten". Jeder Trupp gilt
+    -- als toedlich (Umweg, Kantensperre, Flucht im Kampf), keine Jagd, Truhen nur ohne Gegner am Weg
+    -- (lufia_loot_values deep), schaerferes Ausweichen (DEEP_DODGE_*). false = aus.
+    -- 02.12. [Nutzer]: "Tiefenmodus sollte immer gelten, sobald wir die noetige Ausruestung gefunden haben.
+    -- Level des Kapselmonsters ist dabei egal." -> 'ausruestung' = Checkliste (lufia_loot_values) ohne Kapsel
+    -- (DEEP_NEEDS); eine Zahl = ab dieser Etage.
+    DEEP_FROM = 'ausruestung',
+    DEEP_NEEDS = {'dekarschwert','todeswaffe','finisher'}, -- 03.12.: Go-Modus-Blatt (+ Todeswaffe fuer den Weg)
+    DEEP_FLEE_MAX_PER_FLOOR = 10,
+    FLEE_REPEAT_FIGHT = true,  -- 02.12.: zweiter Kontakt mit demselben Trupp an derselben Stelle -> kaempfen
+    FLEE_ONLY_KILLERS = true, KILLER_WIPES = 0.25, KILLER_MIN_BATTLES = 8, -- 03.12. [Nutzer]: sonst angreifen
+    FLEE_REPEAT_MAX_WIPES = 0.15, -- 03.12.: ... aber nur, wenn keine Art des Trupps so oft gewonnen hat (Gedaechtnis)
+    STUCK_WATCH = true, STUCK_WATCH_LOOSEN = 250, STUCK_WATCH_STOP = 600, -- 03.12.: Fortschritts-Waechter
+    HUNT_CORE_ROOM_CHECK_FROM = 58, -- 02.12. [Nutzer]: Kloetze im Schatzraum erst ab hier abwaegen
+    DEEP_DODGE = {TRIGGER=5,MIN_RISK=0.05,MARGIN=0.05,COST=3.0,PROGRESS_W=0.10,LIMIT=200},
     STAIR_RANDOM_PAUSE = 10,   -- 26.11.: 1..n Frames Zufallspause vor dem Treppenschritt; false = aus -- 26.11.: Umweg um toedliche Trupps bis zu so vielen Schritten bevorzugen
     -- 19.11. [Strategie, Nutzer zugestimmt]: kein Heiltrank (IDs 2-4) und kein bezahlbarer
     -- Heilzauber bei einem Lebenden UND Gruppe angeschlagen -> keine Truhen/Jagd, direkt zur Treppe.
@@ -341,6 +561,29 @@ local CFG = {
 local EPISODE=rawget(_G,'LUFIA_EPISODE')
 if type(EPISODE)~='table' then EPISODE=nil end
 if EPISODE then CFG.KEEP_RESULT_WINDOW=false end
+-- 02.12. [Nutzer]: Einstellungsfenster (Einstellungen.pyw) schreibt einstellungen.txt (SCHLUESSEL=wert je Zeile).
+-- Gilt nur im Episodenbetrieb und nur fuer die Schalter in SETTINGS_KEYS; Testraum-Vorgaben gehen danach vor.
+local SETTINGS_KEYS={DODGE=true,DODGE_VM=true,FIRST_STRIKE=true,FARM_IN_DEEP=true,
+    AUTO_HUNT=true,HUNT_CORES=true,TREASURE_ROOM_AVOID=true,MULTI_GUARD=true,
+    DEEP_FROM=true,FLEE_DEADLY=true,DEADLY_GUARD=true,AUTO_CAPSULE_FEED=true,AUTO_LOOT=true}
+local USER_SETTINGS={label='Standard',applied={}}
+if EPISODE then
+    local path=SCRIPT_DIR..'einstellungen.txt'
+    local f=io.open(path,'r') or io.open(legacy_path(path),'r')
+    if f then
+        for line in f:lines() do
+            local k,v=line:match('^%s*([%w_]+)%s*=%s*(.-)%s*$')
+            if k=='LABEL' then USER_SETTINGS.label=v
+            elseif k and SETTINGS_KEYS[k] then
+                local val
+                if v=='true' then val=true elseif v=='false' then val=false
+                elseif k=='DEEP_FROM' and v=='ausruestung' then val=v else val=tonumber(v) end
+                if val~=nil then CFG[k]=val;USER_SETTINGS.applied[#USER_SETTINGS.applied+1]=k..'='..tostring(val) end
+            end
+        end
+        f:close()
+    end
+end
 -- 29.11. Erstschlag-Testraum (lufia_erstschlag_testraum.lua setzt LUFIA_TESTRAUM vor dem Laden) [Nutzer]:
 -- jeden Gegner anlaufen, bei Kampfbeginn Eroeffnung messen und den Speicherstand neu laden (kein Kampf,
 -- keine Truhen, keine Treppe, keine Speicherstaende). Ohne die Tabelle: keinerlei Wirkung.
@@ -400,6 +643,15 @@ local function timed(name,f,...)
     return table.unpack(res,1,res.n)
 end
 local state={floor=1,actions=0,battles=0,blocked={},edgefails={},failures=0,last='Start',goalx=-1,goaly=-1, doors={},doorlanes={},doorportals={},doorcount=0, lastsig='', bounds=nil, framecount=0, danger_edges={},safety_mode=2, last_move_attempt=nil, last_battle_origin=nil,last_move_from=nil,attack_repeat={},heal_tiles_used={}}
+-- 05.12. [Nutzer]: Serienstand fuer den Monitor ("Serie: Lauf 7/10").
+if EPISODE then state.series={ep=EPISODE.id,total=EPISODE.total} end
+-- 02.12. Echte Dungeon-Etage (state.floor zaehlt ab Skriptstart) und Tiefenmodus (CFG.DEEP_FROM).
+local function dungeon_floor_now() return (state.start_dungeon_floor or 1)+state.floor-1 end
+local function deep_mode()
+    local d=CFG.DEEP_FROM
+    if d=='ausruestung' then return state.deep_ready==true end
+    return type(d)=='number' and dungeon_floor_now()>=d or false
+end
 state.soft_blocked={}
 state.no_path_recoveries=0
 state.no_path_settles=0
@@ -434,6 +686,11 @@ local function raw_frame(buttons)
     if state.blog and state.blog.active then
         local ok=pcall(state.blog.tick)
         if not ok then state.blog.active=false end
+    end
+    -- 06.12. Endkampf: Schadenszaehler je Bild (nur lesen).
+    if state.boss_meter_tick then
+        local ok,err=pcall(state.boss_meter_tick)
+        if not ok then state.boss_meter_tick=nil;log('Schadenszaehler aus: '..tostring(err)) end
     end
     local t2=prof.clock()
     emu.frameadvance()
@@ -763,7 +1020,20 @@ local function enemy_map()
             local risky,deadly=false,false
             if state.enemy_danger then local _;_,risky,deadly=state.enemy_danger(i) end
             -- 29.11. [DE gemessen]: Bewegungsmuster 7E:070A+Platz (lufia_enemy_patterns.lua).
-            danger[#danger+1]={x=x,y=y,slot=i,dangerous=risky or false,deadly=deadly or false,pattern=r(0x070A+i)}
+            local e={x=x,y=y,slot=i,dangerous=risky or false,deadly=deadly or false,pattern=r(0x070A+i)}
+            -- 02.12. Ausweichen nach Bewegungsregeln: Zeitgeber 7F:E3C6+Platz [DE Testraum: Basilisk 2/1/0,
+            -- Glotzer 2/1 - Zug in der Aktion, in der er auf 1 steht]; 2 Felder breit (7F:E216 Bit 1);
+            -- Kloetze ausgenommen (die jagen wir).
+            e.timer=r(0x1E3C6+i)
+            e.wide=math.floor(r(0x1E216+i)/2)%2==1
+            local actor=r(0x05FA+i)
+            if actor>=0x50 and actor<0x70 then
+                for j=0,5 do
+                    local id=r(0x1F756+10*(actor-0x50)+j)
+                    if (CFG.HUNT_CORE_IDS_SET or {})[id] then e.core=true end
+                end
+            end
+            danger[#danger+1]=e
         end
     end
     return danger,#danger
@@ -827,9 +1097,21 @@ local function record_event(kind,details)
     if not recorder.enabled or not recorder.handle then return end
     recorder.seq=recorder.seq+1
     local px,py=pos();local gx,gy=stairs()
-    local line=string.format('%d,%d,%d,%s,%d,%d,%d,%d,%s,%s\n',
+    -- 02.12. Spalte enemy_state (nur Schritte): Maxims Blick und je Gegner Platz:Blick:Zeitgeber (7E:0692, 7F:E3C6)
+    -- - Daten fuer die Bewegungsvorhersage (lufia_enemy_motion.lua).
+    local es=''
+    if kind=='move' or kind=='grass_cut' or kind=='dodge' then
+        local parts={'p'..r(0x0692)}
+        for i=8,39 do
+            if r(0x0622+i)==0 and in_map_region(r(0x06BA+i),r(0x06E2+i)) then
+                parts[#parts+1]=string.format('%d:%d:%d',i,r(0x0692+i),r(0x1E3C6+i))
+            end
+        end
+        es=table.concat(parts,';')
+    end
+    local line=string.format('%d,%d,%d,%s,%d,%d,%d,%d,%s,%s,%s\n',
         recorder.seq,state.framecount,state.floor,record_safe(kind),px,py,gx,gy,
-        record_safe(details),record_safe(record_enemies()))
+        record_safe(details),record_safe(record_enemies()),es)
     recorder.handle:write(line)
     recorder.handle:flush()
 end
@@ -942,7 +1224,7 @@ local function record_start()
             local f,err=io.open(candidate..'_events.csv','w')
             if f then
                 recorder.prefix=candidate;recorder.handle=f;recorder.enabled=true
-                f:write('seq,frame,floor,kind,x,y,stair_x,stair_y,details,enemies\n')
+                f:write('seq,frame,floor,kind,x,y,stair_x,stair_y,details,enemies,enemy_state\n')
                 f:flush()
                 log('RECORDER: '..candidate..'_events.csv')
                 return
@@ -977,9 +1259,12 @@ local function predicted_shift(e,step,x,y)
     end
     return nil
 end
--- 29.11. [Nutzer]: Drop-Farmen (Hydras) auch bei toedlichen Trupps, wenn wir das Werkzeug haben:
--- eine angelegte Todeswaffe (Todesschwert/-rute, Hackebeil) oder ein lebender, handlungsfaehiger
--- Kenner eines Eiszaubers (Sturm 0x09, Tornado 0x0A, Frostfee 0x0B; US Gale/Blizzard/Ice Valk).
+-- 29.11. [Nutzer]: Drop-Farmen (Hydras) auch bei toedlichen Trupps, wenn wir das Werkzeug haben.
+-- 02.12. [Nutzer, nach 3 Hydra-Toden auf Etage 55/58/60]: Hydras nur noch, wenn ALLES erfuellt ist:
+-- ein lebender, handlungsfaehiger Kenner eines Eiszaubers (Sturm 0x09, Tornado 0x0A, Frostfee 0x0B;
+-- US Gale/Blizzard/Ice Valk; >= FARM_ICE_MIN_MP), mindestens FARM_MIN_DEADLY_WEAPONS angelegte Todeswaffen
+-- (Todesschwert/-rute, Hackebeil), ALLE Figuren mit vollen KP vor dem Kampf, Hydrastein noch nicht da
+-- (prueft der Aufrufer). Sonst keine Hydra-Jagd und keine Fluchtsperre.
 local FARM_WEAPONS={[0x045]=true,[0x07D]=true,[0x092]=true}
 local FARM_SPELLS={[0x09]=true,[0x0A]=true,[0x0B]=true}
 local function farm_ready(o)
@@ -987,18 +1272,22 @@ local function farm_ready(o)
         local ok,res=pcall(function() return state.decode and state.decode() end)
         o=ok and res or nil
     end
-    if not o or not o.party then return false end
+    if not o or not o.party or #o.party==0 then return false end
+    local weapons,ice=0,false
     for _,c in ipairs(o.party) do
-        if c.valid~=false and (c.hp or 0)>0 and (c.status or 0)==0 then
-            for _,e in ipairs(c.equipment or {}) do if FARM_WEAPONS[e.id] then return true end end
-            for _,s in ipairs(c.spells or {}) do if FARM_SPELLS[s] and (c.mp or 0)>=8 then return true end end
+        if c.valid==false or (c.max_hp or 0)<=0 or (c.hp or 0)<c.max_hp or (c.status or 0)~=0 then return false end
+        for _,e in ipairs(c.equipment or {}) do if FARM_WEAPONS[e.id] then weapons=weapons+1;break end end
+        for _,s in ipairs(c.spells or {}) do
+            if FARM_SPELLS[s] and (c.mp or 0)>=(CFG.FARM_ICE_MIN_MP or 8) then ice=true end
         end
     end
-    return false
+    return ice and weapons>=(CFG.FARM_MIN_DEADLY_WEAPONS or 2)
 end
--- Kampf mit einem Farmziel (Art aus HUNT_DROP_TARGETS, Item fehlt noch)?
+local function farm_strict(id) return (CFG.FARM_STRICT_SPECIES or {})[id]==true end
+-- Kampf mit einem Hydra-Farmziel (Item fehlt noch), bei dessen Beginn farm_ready galt (volle KP vor dem
+-- Kampf; im Kampf selbst sind die KP nicht mehr voll -> Stand von remember_encounter)?
 local function farm_battle(ids)
-    if not CFG.HUNT_DROP_TARGETS then return false end
+    if not CFG.HUNT_DROP_TARGETS or not state.farm_contact_ready then return false end
     local ok,o=pcall(function() return state.decode and state.decode() end)
     if not ok or not o then return false end
     local function owned(id)
@@ -1008,9 +1297,57 @@ local function farm_battle(ids)
     end
     for _,id in ipairs(ids or {}) do
         local want=CFG.HUNT_DROP_TARGETS[id]
-        if want and not owned(want) then return farm_ready(o) end
+        if want and farm_strict(id) and not owned(want) then return true end
     end
     return false
+end
+-- 06.12. [Nutzer] IP-Farmen an genau 2 Rostdrachen (siehe CFG.IPFARM). Eine Tabelle (Lua: max. 200 Locals).
+local IPF={}
+-- 07.12. Etagenzaehlung [Nutzer: erste Etage zeigt 1; 99 = Bossetage, immer gleiches Layout, keine Treppe]
+-- [DE Lauf 091723: letzte normale Etage (4 Truhen, Treppe 32/75) hat RAM 7F:E696 = 99, der Bossraum (Karte 7E:05AC = F1)
+-- ebenfalls 99]: auf normalen Etagen Spiel-Etage = RAM-1 (= Bot-Zaehlung), im Bossraum 99.
+function IPF.boss_room() return r(0x05AC)+256*r(0x05AD)==0xF1 and r(0x1E696)>=99 end
+function IPF.floor()
+    if IPF.boss_room() then return 99 end
+    local raw=r(0x1E696)
+    return raw>1 and raw-1 or raw
+end
+function IPF.gauges()
+    local list={}
+    for i=0,math.min(r(0x0A7A),4)-1 do
+        local id=r(0x0A7B+i);local p=r(0x0A80+2*i)+256*r(0x0A81+2*i)
+        if id<=6 and p==0x0BAD+id*0xBE then
+            list[#list+1]={id=id,ip=r(p+0xBC),hp=r(p+0x11)+256*r(p+0x12),max_hp=r(p+0x25)+256*r(p+0x26),
+                mp=r(p+0x13)+256*r(p+0x14),status=r(p+0x0F),ptr=p}
+        end
+    end
+    return list
+end
+function IPF.wanted()
+    if not CFG.IPFARM or state.ipfarm_done or state.boss_mode then return false end
+    local raw=IPF.floor()
+    if raw<CFG.IPFARM_FROM or raw>CFG.IPFARM_TO then return false end
+    if (state.ipfarm_fights or 0)>=CFG.IPFARM_MAX_FIGHTS then return false end
+    for _,c in ipairs(IPF.gauges()) do if c.id==5 and c.ip<255 then return true end end
+    return false
+end
+function IPF.group(ids)
+    if not ids or #ids>CFG.IPFARM_GROUP or #ids<(CFG.IPFARM_GROUP_MIN or CFG.IPFARM_GROUP) then return false end
+    for _,id in ipairs(ids) do if id~=CFG.IPFARM_SPECIES then return false end end
+    return true
+end
+-- Alle leben, kein Status, jeder >= IPFARM_READY_HP, und jemand kann die Gruppe heilen (Valor/Champion/...).
+IPF.HEALS={[0x1E]=30,[0x1B]=16,[0x1A]=8}
+function IPF.ready()
+    local healer=false
+    for _,c in ipairs(IPF.gauges()) do
+        if c.max_hp==0 or c.hp<c.max_hp*CFG.IPFARM_READY_HP or c.status~=0 then return false end
+        for j=0,35 do
+            local sp=r(c.ptr+0x96+j)
+            if IPF.HEALS[sp] and c.mp>=IPF.HEALS[sp] then healer=true end
+        end
+    end
+    return healer
 end
 -- 29.11. Messmodus Zielwahl: Zielmarken Gegner (7E:1BCB+4k) / Gruppe (7E:1BB3+4k), Gegnerplaetze mit
 -- Art und KP (7E:0A6E+2i -> +0x50/+0x11), handelnde Figur (7E:00D5).
@@ -1047,10 +1384,75 @@ local function is_enemy_risk(x,y,enemies,level,avoid_deadly,step)
             local pd=md(x,y,px,py)
             if pd<=extra or (level==2 and pd<=1+extra) then return true end
         end
+        -- 02.12. [Nutzer: Bewegungsregeln kennen und ausweichen, mit Rueckfall]: nur fuer den ersten Schritt
+        -- (dort ist der naechste Gegnerzug vorhersagbar). Zieht der Gegner mit unserer naechsten Aktion, kann er
+        -- danach neben uns stehen - dann loest unsere naechste Aktion den Kampf aus, oft mit dem Ruecken zu ihm
+        -- (Ueberraschung). Darum ein Feld mehr Abstand; Glotzer/Eisengolem (0x15) in derselben Zeile und
+        -- Bueffel (0x14) in derselben Spalte springen 2 Felder. Stufe 0 bleibt unveraendert (Rueckfall).
+        if step and CFG.AMBUSH_GUARD and not e.core and e.timer then
+            local d=dist
+            if e.wide then d=math.min(d,md(x,y,e.x+1,e.y)) end
+            local mover=e.timer==1 or e.timer>2
+                or (CFG.AMBUSH_TOWARD_PATTERNS[e.pattern] and d<=CFG.AMBUSH_TOWARD_RANGE)
+            if mover then
+                local reach=2
+                if (e.pattern==0x15 and y==e.y) or (e.pattern==0x14 and x==e.x) then reach=3 end
+                if (level==2 and d<=reach) or (level==1 and d<=reach-1) then return true end
+            end
+        end
     end
     return false
 end
 
+
+-- 02.12. Schatzraeume der Etage aus den Truhen im Hoehlen-Header (7F:E734 Anzahl, E736/E73E x/y; wie der
+-- Monitor). Erkennung in lufia_loot.treasure_rooms (state.treasure_rooms_fn, gesetzt nach dem Laden).
+local function treasure_boxes()
+    if not CFG.TREASURE_ROOM_AVOID or not state.treasure_rooms_fn then return {} end
+    local n=r(0x1E734)
+    if n==0 or n>8 then return {} end
+    local chests={}
+    for i=0,n-1 do chests[#chests+1]={index=i,x=r(0x1E736+i),y=r(0x1E73E+i)} end
+    local ok,rooms=pcall(state.treasure_rooms_fn,chests)
+    return ok and type(rooms)=='table' and rooms or {}
+end
+local function in_boxes(rooms,x,y)
+    for _,b in ipairs(rooms) do
+        if x>=b.x1 and x<=b.x2 and y>=b.y1 and y<=b.y2 then return true end
+    end
+    return false
+end
+-- 02.12. Zweiter aktiver Trupp (ausser except) hoechstens range Felder von (x,y)? Breite Gegner: beide Felder.
+local function group_dist(i,x,y)
+    local ex,ey=r(0x06BA+i),r(0x06E2+i)
+    local d=md(x,y,ex,ey)
+    if math.floor(r(0x1E216+i)/2)%2==1 then d=math.min(d,md(x,y,ex+1,ey)) end
+    return d,ex,ey
+end
+local function other_group_near(except,x,y,range)
+    for i=8,39 do
+        if i~=except and r(0x0622+i)==0x00 and in_map_region(r(0x06BA+i),r(0x06E2+i)) then
+            if group_dist(i,x,y)<=range then return i end
+        end
+    end
+    return nil
+end
+-- Feld (x,y): ein Trupp hoechstens 1 Feld (Kontakt) und ein zweiter hoechstens range Felder entfernt?
+-- Liefert die zwei naechsten {slot,d} oder nil.
+local function two_groups_at(x,y,range)
+    local first,second
+    for i=8,39 do
+        if r(0x0622+i)==0x00 and in_map_region(r(0x06BA+i),r(0x06E2+i)) then
+            local d=group_dist(i,x,y)
+            if d<=range then
+                if not first or d<first.d then second=first;first={slot=i,d=d}
+                elseif not second or d<second.d then second={slot=i,d=d} end
+            end
+        end
+    end
+    if first and second and first.d<=1 then return first,second end
+    return nil
+end
 
 -- Robuste Breitensuche: bei 8064 Zellen schnell, keine Heap-/Prioritaetsfehler.
 -- Passierbarkeit streng, erst im zweiten Versuch optional unbekannte 20-Spuren.
@@ -1068,7 +1470,10 @@ local function route(sx,sy,gx,gy,opts)
     local start,target=key(sx,sy),key(gx,gy)
     if start==target then return {},nil end
     local enemies,n_enemy=enemy_map()
-    local function search(allow_unknown20,enemy_safety,avoid_deadly)
+    -- 02.12. Schatzraeume umgehen, ausser das Ziel liegt selbst darin.
+    local rooms=plain and {} or treasure_boxes()
+    local avoid_rooms=#rooms>0 and not in_boxes(rooms,gx,gy)
+    local function search(allow_unknown20,enemy_safety,avoid_deadly,avoid_box)
         local queue={{x=sx,y=sy,id=start}}
         local head=1
         local seen={[start]=true}
@@ -1102,6 +1507,7 @@ local function route(sx,sy,gx,gy,opts)
                         or (top_edge_10(nx,ny) and top_edge_step(p.x,p.y,nx,ny,dir))
                         or (allow_unknown20 and dest==0x20)
                     local nid=key(nx,ny)
+                    if avoid_box and not isgoal and in_boxes(rooms,nx,ny) then allowed=false end
                     if allowed and not seen[nid] and (isgoal or plain or not is_enemy_risk(nx,ny,enemies,enemy_safety,avoid_deadly,
                         p.id==start and dir.name or nil)) then
                         seen[nid]=true
@@ -1143,6 +1549,22 @@ local function route(sx,sy,gx,gy,opts)
         local p=search(false,0,true)
         if p then candidates[#candidates+1]={path=p,safety=0,unknown=false,around=true} end
     end
+    -- 02.12. Kandidaten ausserhalb der Schatzraeume (nur auf Etagen mit einem solchen Raum, ~6 %).
+    if avoid_rooms then
+        for _,safety in ipairs({2,1,0}) do
+            local p=search(false,safety,guard_active,true)
+            if p then candidates[#candidates+1]={path=p,safety=safety,unknown=false,outside=true} end
+        end
+    end
+    local function touches_room(path)
+        if not avoid_rooms then return false end
+        local cx,cy=sx,sy
+        for _,d in ipairs(path) do
+            cx,cy=cx+d.dx,cy+d.dy
+            if in_boxes(rooms,cx,cy) then return true end
+        end
+        return false
+    end
     local function touches_deadly(path)
         local cx,cy=sx,sy
         for k,d in ipairs(path) do
@@ -1157,6 +1579,7 @@ local function route(sx,sy,gx,gy,opts)
     for _,c in ipairs(candidates) do
         local score=#c.path
         if guard_active and touches_deadly(c.path) then score=score+CFG.DEADLY_ROUTE_PENALTY end
+        if touches_room(c.path) then score=score+(CFG.TREASURE_ROOM_ROUTE_PENALTY or 0) end
         if c.safety==1 then score=score+CFG.RISK_NEAR_PENALTY
         elseif c.safety==0 then score=score+CFG.RISK_ON_PENALTY end
         if c.unknown then score=score+CFG.FALLBACK_20_PENALTY end
@@ -1263,9 +1686,18 @@ local function flee_attempt(n,from_wheel)
         local ctl=state.battle_control
         if not (ctl and ctl.await_input) then return false end
         local okw,seen=pcall(ctl.await_input,CFG.ATTACK_WHEEL_WAIT*3)
-        -- Nur am Rad der ersten Eingabe (Schritt 0): B dort fuehrt ins Startmenue, sonst zur Vorfigur.
-        if not okw or seen~='wheel' or r(0x1BE8)~=0 then
-            record_event('flee_skipped','attempt='..n..';seen='..tostring(seen)..';step='..r(0x1BE8))
+        -- Nur am Rad der ersten Eingabe der Runde: B dort fuehrt ins Startmenue, sonst zur Vorfigur.
+        -- 05.12. [Serie 5, Laeufe 2/4]: sind vordere Figuren gefallen, beginnt die Runde bei der ersten LEBENDEN
+        -- (Schritt 2/3) - vorher wurde dann jeder Fluchtversuch uebersprungen.
+        local first=0
+        for i=0,math.min(r(0x0A7A),4)-1 do
+            local id=r(0x0A7B+i)
+            local p=0x0BAD+id*0xBE
+            local hp=r(p+0x11)+256*r(p+0x12)
+            if id<=6 and hp>0 and math.floor(r(p+0x0F)/4)%2==0 then first=i;break end
+        end
+        if not okw or seen~='wheel' or r(0x1BE8)~=first then
+            record_event('flee_skipped','attempt='..n..';seen='..tostring(seen)..';step='..r(0x1BE8)..';first='..first)
             return false
         end
         hold({B=true},3);idle(CFG.FLEE_B_SETTLE)
@@ -1317,11 +1749,73 @@ local function attack_combat()
             stuck=md(px,py,lf.x,lf.y)<=1
         end
     end
-    if CFG.FLEE_DEADLY and state.battle_deadly and (state.flees_floor or 0)<CFG.FLEE_MAX_PER_FLOOR then
+    -- 02.12. [Nutzer, Lauf 201408 Etage 70]: Zyklop stand reglos in der Tuer zur Treppe; der Bot lief 9x
+    -- hinein, floh, heilte, lief wieder hinein. Derselbe Trupp an derselben Stelle (<=1 Feld) wie bei einer
+    -- frueheren Flucht dieser Etage: weiteres Fliehen kostet nur Treffer und MP -> jetzt (geheilt) kaempfen.
+    local repeat_spot=false
+    if CFG.FLEE_REPEAT_FIGHT then
+        local px,py=pos()
+        for _,sp in ipairs(state.flee_spots or {}) do
+            if sp.floor==state.floor and md(px,py,sp.x,sp.y)<=1 then
+                for _,i in ipairs(state.contact_slots or {}) do repeat_spot=repeat_spot or sp.slots[i]==true end
+            end
+        end
+    end
+    -- 03.12. [Vergleich Reihen A/B, Nachtrag 88]: Die Wiederholungsregel erzwang Kaempfe, die verloren gingen
+    -- (A 2/11, B 6/9; Gigatruhe 172: 6 von 23 Laeufen). Nur noch kaempfen, wenn das Gedaechtnis den Trupp fuer
+    -- gewinnbar haelt (keine Art mit Niederlagenquote >= FLEE_REPEAT_MAX_WIPES); sonst wieder fliehen und den Weg
+    -- erneut umgehen lassen (Sperrzaehler der Kontakt-Slots zurueck), bis FLEE_MAX_PER_FLOOR erreicht ist.
+    local repeat_hard=false
+    if repeat_spot and state.group_wipe_rate then
+        local w=state.group_wipe_rate(battle_species())
+        if w and w>=(CFG.FLEE_REPEAT_MAX_WIPES or 0.15) then repeat_spot=false;repeat_hard=true end
+    end
+    local third=state.boss_mode==true -- 06.12.: Endkampf - nie fliehen, alles raushauen
+    -- 06.12. [Nutzer]: IP-Farmkampf gegen genau 2 Rostdrachen - nicht fliehen; Steuerung im Kampfcontroller.
+    state.ipfarm=nil
+    do
+        local ids=battle_species()
+        if IPF.wanted() and IPF.group(ids) then
+            state.ipfarm={active=true,finishing=false}
+            state.ipfarm_fights=(state.ipfarm_fights or 0)+1
+            third=true
+            local g={}
+            for _,c in ipairs(IPF.gauges()) do g[#g+1]=c.id..':'..c.ip end
+            record_event('ipfarm_start',string.format('kampf=%d;etage=%d;zorn=%s',state.ipfarm_fights,IPF.floor(),table.concat(g,' ')))
+            log('IP-FARMEN: 2 Rostdrachen - einen besiegen, dann blocken/heilen bis die Anzeigen voll sind.')
+        end
+    end
+    do
+        state.slot_fights=state.slot_fights or {}
+        local prev=0
+        for _,i in ipairs(state.contact_slots or {}) do
+            local k=tostring(state.floor)..':'..i
+            prev=math.max(prev,state.slot_fights[k] or 0)
+            state.slot_fights[k]=(state.slot_fights[k] or 0)+1
+        end
+        -- 06.12. [Nutzerlauf: Flucht vor dem Meister]: Bossmodus nicht ueberschreiben.
+        third=third or CFG.ALLOUT_AFTER_FIGHTS~=nil and prev>=CFG.ALLOUT_AFTER_FIGHTS
+    end
+    if third then
+        record_event('flee_skipped',string.format('species=%s;reason=third_fight',table.concat(battle_species(),'/')))
+        log('Dritter Kampf gegen denselben Trupp auf dieser Etage: nicht mehr fliehen, alles raushauen.')
+    end
+    if CFG.FLEE_DEADLY and state.battle_deadly and not third
+        and (state.flees_floor or 0)<(deep_mode() and CFG.DEEP_FLEE_MAX_PER_FLOOR or CFG.FLEE_MAX_PER_FLOOR) then
         local ids=battle_species()
         local deadly,loss=state.battle_deadly(ids)
+        -- 03.12. [Nutzer + Auswertung aller Laeufe]: Fliehen half selten (76 % der Fluchten bis 02.12.: derselbe
+        -- Trupp wurde auf der Etage doch noch bekaempft; ab Etage 70 am 03.12.: alle 10 Niederlagen in so einem
+        -- zweiten Kampf). Im Kampf daher nur noch vor bekannten Killern fliehen, sonst angreifen.
+        if deadly and CFG.FLEE_ONLY_KILLERS and state.is_killer and not state.is_killer(ids) then
+            record_event('flee_skipped',string.format('species=%s;loss=%.2f;reason=no_killer',table.concat(ids,'/'),loss or -1))
+            deadly=false
+        end
         local speed=deadly and state.enemy_fast and state.enemy_fast(ids) or nil
-        if deadly and stuck then
+        if deadly and repeat_spot then
+            record_event('flee_skipped',string.format('species=%s;loss=%.2f;reason=repeat',table.concat(ids,'/'),loss or -1))
+            log('TOEDLICHER TRUPP, aber schon einmal von hier geflohen (er weicht nicht): kaempfen.')
+        elseif deadly and stuck then
             record_event('flee_skipped',string.format('species=%s;loss=%.2f;reason=stuck',table.concat(ids,'/'),loss or -1))
             log('TOEDLICHER TRUPP, aber nach der letzten Flucht kein Wegkommen: kaempfen.')
         elseif deadly and farm_battle(ids) then
@@ -1335,7 +1829,36 @@ local function attack_combat()
         elseif deadly then
             fleeing=true
             log('TOEDLICHER TRUPP im Kampf ('..table.concat(ids,'/')..'): Flucht.')
-            record_event('flee_decision',string.format('species=%s;loss=%.2f',table.concat(ids,'/'),loss or -1))
+            record_event('flee_decision',string.format('species=%s;loss=%.2f%s',table.concat(ids,'/'),loss or -1,
+                repeat_hard and ';repeat=hard' or ''))
+            if repeat_hard then
+                for _,i in ipairs(state.contact_slots or {}) do
+                    if state.deadly_slot_blocks then state.deadly_slot_blocks[i]=0 end
+                end
+            end
+        end
+    end
+    -- 05.12. [Nutzer]: Flucht vor immunen Trupps (Todeswaffen wirkungslos), sonst alles raushauen.
+    state.force_allout=third
+    local flee_immune=false
+    if CFG.FLEE_IMMUNE and not fleeing and not third and IPF.floor()>=CFG.FLEE_IMMUNE_FROM and state.species_immune then
+        local ids=battle_species()
+        local imm=nil
+        for _,id in ipairs(ids) do if state.species_immune(id) then imm=id end end
+        local dw=state.deadly_weapons_equipped and state.deadly_weapons_equipped() or 0
+        if imm and dw>=2 then
+            local hopeless=repeat_spot or repeat_hard or stuck or (state.flees_floor or 0)>=CFG.FLEE_IMMUNE_MAX_PER_FLOOR
+            if hopeless then
+                state.force_allout=true
+                record_event('flee_skipped',string.format('species=%s;reason=immune_hopeless',table.concat(ids,'/')))
+                log('Immuner Trupp, Flucht aussichtslos: alles raushauen.')
+            else
+                fleeing=true;flee_immune=true
+                record_event('flee_decision',string.format('species=%s;reason=immune;deadly_weapons=%d',table.concat(ids,'/'),dw))
+                log('Immuner Trupp ('..table.concat(ids,'/')..'): Flucht, danach umgehen.')
+                state.engage_ban=state.engage_ban or {}
+                for _,i in ipairs(state.contact_slots or {}) do state.engage_ban[i]=state.actions+CFG.FLEE_IMMUNE_BAN end
+            end
         end
     end
     local flee_tries=0
@@ -1360,12 +1883,28 @@ local function attack_combat()
     -- ueber das Ende des Kampfmarkers und den Ausgangsteleporter geprueft.
     for cycle=1,CFG.ATTACK_MAX_CYCLES do
         local presses = (cycle==1) and CFG.ATTACK_FIRST_ROUND_A or CFG.ATTACK_NEXT_ROUND_A
+        if CFG.FLEE_LONELY and not fleeing and not state.boss_mode and cycle>1 and battle() and state.battle_control
+            and IPF.floor()>=(CFG.FLEE_LONELY_FROM or 60) then -- Spielzaehlung (07.12.: RAM-1, Bossraum 99)
+            local okp,party=pcall(state.battle_control.party)
+            if okp and party and #party>0 then
+                local guy_dekar,others,fallen=0,0,0
+                for _,c in ipairs(party) do
+                    if c.fallen then fallen=fallen+1 elseif c.id==2 or c.id==5 then guy_dekar=guy_dekar+1 else others=others+1 end
+                end
+                if guy_dekar>0 and others==0 and fallen>0 then
+                    fleeing=true
+                    log('Nur noch Guy/Dekar am Leben: Flucht, dann beleben und neu versuchen.')
+                    record_event('flee_decision',string.format('reason=lonely;alive=%d;fallen=%d;cycle=%d',guy_dekar,fallen,cycle))
+                end
+            end
+        end
         if fleeing and flee_tries<CFG.FLEE_MAX_TRIES and battle() then
             flee_tries=flee_tries+1
             if flee_attempt(flee_tries,true) then return after_flee() end
             if not battle() then break end
             if flee_tries>=CFG.FLEE_MAX_TRIES then
                 record_event('flee_failed','tries='..flee_tries);log('Flucht misslungen: es wird gekaempft.')
+                if flee_immune then state.force_allout=true end
             end
         end
         for _=1,presses do
@@ -1398,6 +1937,11 @@ local function attack_combat()
                         local alive=0
                         local okl,list=pcall(ctl.enemies)
                         if okl and list then alive=#list end
+                        -- 01.12.: Zielwahl (Kampfmodell) ersetzt den Messmodus.
+                        if CFG.SMART_TARGETS then
+                            local oka,res=pcall(ctl.aim)
+                            if not oka then record_event('aim_error',tostring(res)) end
+                        end
                         if CFG.MEASURE_TARGETS and alive>=2 and state.target_probe_n%(CFG.MEASURE_TARGET_EVERY or 3)==0 then
                             local before=r(0x26)
                             hold({Right=true},3);idle(18)
@@ -1511,6 +2055,16 @@ local function resolve_battle()
     if CFG.COMBAT_MODE=='attack' then
         state.just_fled=false
         local res=attack_combat()
+        if state.ipfarm then
+            local g,dekar={},nil
+            for _,c in ipairs(IPF.gauges()) do g[#g+1]=c.id..':'..c.ip;if c.id==5 then dekar=c.ip end end
+            if dekar and dekar>=255 then state.ipfarm_done=true end
+            record_event('ipfarm_end',string.format('grund=%s;zorn=%s;fertig=%d',tostring(state.ipfarm.reason or 'kampfende'),
+                table.concat(g,' '),state.ipfarm_done and 1 or 0))
+            log('IP-FARMEN Ende ('..tostring(state.ipfarm.reason or 'Kampfende')..'): Zorn '..table.concat(g,' ')
+                ..(state.ipfarm_done and ' - Dekar voll, Gruppe spart jetzt bis zum Endgegner.' or ''))
+            state.ipfarm=nil
+        end
         if state.just_fled then
             state.just_fled=false
             -- Fluchtkontakte zaehlen nicht als "Kampf ohne Vorankommen" an dieser Kante.
@@ -1525,6 +2079,18 @@ end
 
 local function remember_encounter()
     local a=state.last_move_attempt
+    -- 02.12.: Kontakt-Trupp (aktive Feldgegner hoechstens 2 Felder neben uns) fuer den Rueckzug nach einer
+    -- Flucht merken - auch falls sein Zustandsbyte danach kurz nicht 00 ist. Hydra-Farmbedingung (volle KP)
+    -- jetzt pruefen, im Kampf sind die KP nicht mehr voll.
+    do
+        local px,py=pos();local slots={}
+        for i=8,39 do
+            if r(0x0622+i)==0x00 and md(px,py,r(0x06BA+i),r(0x06E2+i))<=2 then slots[#slots+1]=i end
+        end
+        state.contact_slots=slots
+        local ok,res=pcall(farm_ready)
+        state.farm_contact_ready=ok and res or false
+    end
     if CFG.COMBAT_MODE=='attack' then
         if a then
             local k=tostring(key(a.x,a.y))..'/'..a.dir
@@ -1639,46 +2205,116 @@ end
 
 
 -- 26.11. [Nutzer]: nach gelungener Flucht bis zu FLEE_RETREAT_STEPS Schritte weg von toedlichen
--- Trupps in der Naehe (jeder Schritt muss den Abstand zum naechsten vergroessern), erst dann heilen.
-state.flee_retreat=function()
-    local function nearest(x,y)
-        local best
-        for i=8,39 do
-            if r(0x0622+i)==0x00 then
-                local ex,ey=r(0x06BA+i),r(0x06E2+i)
-                if in_map_region(ex,ey) and md(x,y,ex,ey)<=4 then
-                    local d=md(x,y,ex,ey)
-                    if not best or d<best then best=d end
+-- Trupps in der Naehe, erst dann heilen.
+-- 02.12. [Nutzer + DE-Laeufe 30.11.-02.12.]: 23 von 34 Fluchten endeten binnen 3 Schritten im naechsten Kampf
+-- (oft 0 Schritte: der alte Rueckzug pruefte nur den Kartenrand, lief in Waende/Gras oder neben einen anderen
+-- Trupp). Neu: Schrittwahl nach begehbaren Kanten (ohne Gras - B waere eine Aktion - und ohne Treppe), nie auf
+-- oder direkt neben einen Gegner (auch den 2. Platz breiter Gegner und den gemerkten Kontakt-Trupp), groesster
+-- Abstand zum naechsten Gegner, Summe der Abstaende als Gleichstandsregel, nicht zurueck. Mindestens
+-- FLEE_RETREAT_MIN Schritte, dann weiter bis Abstand >= FLEE_RETREAT_SAFE. Danach heilt die Hauptschleife
+-- (Menue gesperrt nur bei Gegner direkt daneben).
+local function retreat_options(x,y,threats,step_ok,last_dir)
+    local opts={}
+    for _,dir in ipairs(DIRS) do
+        local nx,ny=x+dir.dx,y+dir.dy
+        if step_ok(x,y,nx,ny,dir) then
+            local near,sum=99,0
+            for _,t in ipairs(threats) do
+                local d=md(nx,ny,t.x,t.y)
+                if t.wide then d=math.min(d,md(nx,ny,t.x+1,t.y)) end
+                if d<near then near=d end
+                sum=sum+math.min(d,8)
+            end
+            if near>=2 then
+                local score=math.min(near,6)*100+sum
+                if last_dir and dir.dx==-last_dir.dx and dir.dy==-last_dir.dy then score=score-150 end
+                -- Sackgassen meiden: Weiterwege vom neuen Feld (ohne den Rueckweg) als Gleichstandsregel.
+                local onward=0
+                for _,d2 in ipairs(DIRS) do
+                    if not (d2.dx==-dir.dx and d2.dy==-dir.dy) and step_ok(nx,ny,nx+d2.dx,ny+d2.dy,d2) then
+                        onward=onward+1
+                    end
                 end
+                score=score+onward*5-(onward==0 and 80 or 0)
+                opts[#opts+1]={dir=dir,near=near,score=score,onward=onward}
             end
         end
-        return best
     end
-    local moved=0
-    for _=1,CFG.FLEE_RETREAT_STEPS do
-        if battle() or field_input_blocked() then break end
-        local x,y=pos()
-        local here=nearest(x,y)
-        if not here then break end
-        local opts={}
-        for _,dir in ipairs(DIRS) do
-            local nx,ny=x+dir.dx,y+dir.dy
-            local d=nearest(nx,ny)
-            if valid(nx,ny) and (d==nil or d>here) then opts[#opts+1]={dir=dir,d=d or 99} end
+    table.sort(opts,function(a,b) return a.score>b.score end)
+    return opts
+end
+local function retreat_step_ok(x,y,nx,ny,dir)
+    if not in_map_region(nx,ny) then return false end
+    local gx,gy=stairs()
+    if nx==gx and ny==gy then return false end
+    if not edge_allowed(x,y,nx,ny,dir) or edge_is_blocked(x,y,dir) then return false end
+    local v=tile(nx,ny)
+    if v==0x08 or v==0x18 or v==0x28 or v==0x38 then return false end
+    local dest=basetile(v)
+    return is_door_lane(nx,ny) or (CFG.EDGE_WALLS and (walk_tile(v) or is_door_portal(nx,ny)))
+        or (is_door_portal(nx,ny) and (dest==0 or dest==0x10 or dest==0x20)) or dest==0
+end
+local function retreat_threats(x,y)
+    local out,seen={}, {}
+    local function add(i)
+        if seen[i] then return end
+        local ex,ey=r(0x06BA+i),r(0x06E2+i)
+        if in_map_region(ex,ey) and md(x,y,ex,ey)<=8 then
+            seen[i]=true
+            out[#out+1]={x=ex,y=ey,slot=i,wide=math.floor(r(0x1E216+i)/2)%2==1}
         end
-        table.sort(opts,function(a,b) return a.d>b.d end)
+    end
+    for i=8,39 do if r(0x0622+i)==0x00 then add(i) end end
+    for _,i in ipairs(state.contact_slots or {}) do add(i) end
+    return out
+end
+local function nearest_threat(x,y,threats)
+    local near=99
+    for _,t in ipairs(threats) do
+        local d=md(x,y,t.x,t.y)
+        if t.wide then d=math.min(d,md(x,y,t.x+1,t.y)) end
+        if d<near then near=d end
+    end
+    return near
+end
+state.flee_retreat=function()
+    -- Messung fuer die "freie erste Bewegung": Zustand/Zeitgeber der Kontakt-Slots direkt nach der Flucht.
+    local diag={}
+    for _,i in ipairs(state.contact_slots or {}) do
+        diag[#diag+1]=string.format('%d:%02X:%d',i,r(0x0622+i),r(0x1E3C6+i))
+    end
+    -- 02.12. [Nutzer, Lauf 201408 Etage 70]: Kontaktstelle + Trupp merken (siehe repeat_flee_spot).
+    do
+        local cx,cy=pos()
+        local slots={}
+        for _,i in ipairs(state.contact_slots or {}) do slots[i]=true end
+        state.flee_spots=state.flee_spots or {}
+        table.insert(state.flee_spots,{floor=state.floor,x=cx,y=cy,slots=slots})
+    end
+    local moved,last_dir,why=0,nil,'max'
+    for _=1,CFG.FLEE_RETREAT_STEPS do
+        if battle() or field_input_blocked() then why='battle_or_menu';break end
+        local x,y=pos()
+        local threats=retreat_threats(x,y)
+        local near=nearest_threat(x,y,threats)
+        if #threats==0 then why='clear';break end
+        if moved>=(CFG.FLEE_RETREAT_MIN or 3) and near>=(CFG.FLEE_RETREAT_SAFE or 3) then why='safe';break end
+        local opts=retreat_options(x,y,threats,retreat_step_ok,last_dir)
+        if #opts==0 then why='no_option';break end
         local stepped=false
         for _,o in ipairs(opts) do
             local gx,gy=stairs()
             local res=do_move(o.dir,gx,gy)
-            if res=='moved' then stepped=true;moved=moved+1;break end
+            if res=='moved' then stepped=true;moved=moved+1;last_dir=o.dir;break end
             if res=='battle' or res=='paused' then break end
         end
-        if not stepped then break end
+        if not stepped then why=battle() and 'battle' or 'blocked';break end
     end
     local x,y=pos()
-    record_event('flee_retreat',string.format('steps=%d;x=%d;y=%d',moved,x,y))
-    log('Nach der Flucht '..moved..' Schritt(e) vom Trupp weg.')
+    local near=nearest_threat(x,y,retreat_threats(x,y))
+    record_event('flee_retreat',string.format('steps=%d;x=%d;y=%d;near=%d;why=%s;contact=%s',moved,x,y,near,why,
+        table.concat(diag,',')))
+    log('Nach der Flucht '..moved..' Schritt(e) vom Trupp weg (naechster Gegner '..near..' Felder).')
     state.last_flee={floor=state.floor,x=x,y=y,moved=moved}
 end
 
@@ -1771,23 +2407,40 @@ local function core_slots(o,field_encounters)
         end
         return false
     end
+    -- 02.12. [Nutzer]: Hydras nur mit farm_ready (Eiszauber, 2 Todeswaffen, alle volle KP); andere Drop-Ziele
+    -- wie bisher, aber ohne Ausnahme fuer toedliche Trupps (strict=false -> risky in choose_hunt).
+    local ready=nil
+    -- 06.12. [Nutzer]: Trupp aus genau 2 Rostdrachen als Farmziel (IP fuer den Endgegner).
+    local ipf=IPF.wanted() and IPF.ready()
     for _,e in ipairs(list) do
-        for _,id in ipairs(e.ids) do
-            local want=CFG.HUNT_DROP_TARGETS and CFG.HUNT_DROP_TARGETS[id]
-            if CORE_IDS[id] then out[e.slot]=e;break end
-            if want and not owned(want) then e.farm=true;out[e.slot]=e;break end
+        if ipf and IPF.group(e.ids) then
+            e.farm=true;e.strict=true;e.ipfarm=true;out[e.slot]=e
+        else
+            for _,id in ipairs(e.ids) do
+                local want=CFG.HUNT_DROP_TARGETS and CFG.HUNT_DROP_TARGETS[id]
+                if CORE_IDS[id] then out[e.slot]=e;break end
+                if want and not owned(want) then
+                    if not farm_strict(id) then e.farm=true;out[e.slot]=e;break end
+                    if ready==nil then ready=farm_ready(o) end
+                    if ready then e.farm=true;e.strict=true;out[e.slot]=e;break end
+                end
+            end
         end
     end
     return out
 end
 local STALK_PATTERNS={[0x0B]=3} -- Muster -> Periode (Aktionen bis zum naechsten Zug)
 local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,field_encounters)
-    if not CFG.AUTO_HUNT or not analysis or not analysis.path_to then return nil end
-    local clear=CFG.CLEAR_UNTIL_FLOOR and dungeon_floor~=nil and dungeon_floor<=CFG.CLEAR_UNTIL_FLOOR
-    local early=clear or dungeon_floor~=nil and dungeon_floor<=CFG.HUNT_UNTIL_FLOOR
+    if not analysis or not analysis.path_to then return nil end
+    -- 02.12. [Nutzer]: Kloetze immer aufsuchen (nur 12 Etagen: 11-13, 32-34, 41-43, 58-60), auch ohne
+    -- "Gegner jagen" und im Tiefenmodus. Normale Gegner/Farmziele nur mit AUTO_HUNT und nicht im Tiefenmodus.
+    local normal=CFG.AUTO_HUNT and not deep_mode()
+    if not normal and not CFG.HUNT_CORES then return nil end
+    local clear=normal and CFG.CLEAR_UNTIL_FLOOR and dungeon_floor~=nil and dungeon_floor<=CFG.CLEAR_UNTIL_FLOOR
+    local early=clear or normal and dungeon_floor~=nil and dungeon_floor<=CFG.HUNT_UNTIL_FLOOR
     -- 29.11.: unter dem Stufenziel weiter gewoehnliche Gegner jagen (strenge Gesundheitsgrenzen).
     local behind,lvl,need=level_behind(o,dungeon_floor)
-    if behind and not early then
+    if behind and not early and normal then
         early=true
         if state.level_behind_floor~=floor_key then
             state.level_behind_floor=floor_key
@@ -1795,12 +2448,21 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
         end
     end
     local cores=core_slots(o,field_encounters)
+    -- 05.12. [Nutzer: Hydra-/Krebssteine farmen] CFG.FARM_IN_DEEP: Farmziele auch im Tiefenmodus (mit AUTO_HUNT).
+    local farm_ok=normal or (CFG.AUTO_HUNT and CFG.FARM_IN_DEEP)
+    if not farm_ok then for k,e in pairs(cores) do if e.farm then cores[k]=nil end end end
     if not early and not next(cores) then return nil end
     local h=state.hunt
     if not h or h.floor_key~=floor_key then
         h={floor_key=floor_key,moves=0,target=nil,target_moves=0,off=false};state.hunt=h
     end
     if h.off or not o.party_valid then return nil end
+    if h.off_until and (state.actions or 0)<h.off_until then
+        -- 05.12. [Nutzer: "Paraklotze muss er mitnehmen"]: kurz vor der Treppe Pause aufheben -> Ziele nochmal pruefen.
+        local sx1,sy1=stairs()
+        if md(x,y,sx1,sy1)>3 then return nil end
+        h.off_until=nil
+    end
     local hp,mx,low=0,0,1
     for _,c in ipairs(o.party) do
         if not c.valid or c.max_hp==0 then return nil end
@@ -1861,6 +2523,7 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
         end
         return best
     end
+    local rooms=treasure_boxes()
     for i=8,39 do
         local ex,ey=r(0x06BA+i),r(0x06E2+i)
         local core=cores[i]~=nil and core_ok
@@ -1871,14 +2534,28 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
         local risky=false
         if state.enemy_danger and not TESTRAUM then -- Testraum: Stand wird neu geladen, nichts ist toedlich
             -- 22.11.: toedliche Trupps nie jagen, auch keine Kloetze-Gruppen mit toedlichen Begleitern.
-            local _,dangerous,deadly=state.enemy_danger(i)
+            -- 02.12. [Nutzer]: Kloetze auch im Tiefenmodus - dort zaehlt nur das echte Kampfmodell.
+            local _,dangerous,deadly=(core and not cores[i].farm and state.enemy_danger_base or state.enemy_danger)(i)
             -- 29.11. [Nutzer]: Hydras trotzdem farmen, wenn wir das Werkzeug haben (angelegte Todeswaffe
             -- oder ein lebender Eiszauber-Kenner); sonst wie bisher nicht.
-            local farm=core and cores[i].farm and farm_ready(o)
+            -- 02.12. [Nutzer]: nur noch Hydras unter farm_ready (strict); andere Drop-Ziele nie toedlich jagen.
+            local farm=core and cores[i].farm and cores[i].strict and (cores[i].ipfarm or farm_ready(o))
             risky=(deadly and not farm) or (not core and dangerous) or false
         end
         -- 29.11. Testraum mit Lauern: nur Gegner mit Lauer-Muster (sonst lief er zum Gegner weiter oben).
         if TESTRAUM and CFG.HUNT_STALK and not STALK_PATTERNS[r(0x070A+i)] then risky=true end
+        -- 02.12. [Nutzer]: keine Jagd im Schatzraum und keine auf einen Trupp, neben dem ein zweiter steht
+        -- (nach dem Kampf stuende der zweite neben uns - kein Heilen, Kettenkampf).
+        -- 02.12. [Nutzer]: Kloetze immer; einzige Abwaegung ab Etage 58 (CFG.HUNT_CORE_ROOM_CHECK_FROM): im
+        -- Schatzraum bzw. mit zweitem Trupp daneben nur, wenn kein anderer Trupp im Umkreis steht.
+        local real_core=core and not cores[i].farm
+        if real_core and not risky and not TESTRAUM and r(0x0622+i)==0x00 then
+            if dungeon_floor and dungeon_floor>=(CFG.HUNT_CORE_ROOM_CHECK_FROM or 58)
+                and in_boxes(rooms,ex,ey) and other_group_near(i,ex,ey,CFG.MULTI_GUARD_RANGE) then risky=true end
+        elseif not risky and not TESTRAUM and r(0x0622+i)==0x00 then
+            if in_boxes(rooms,ex,ey) then risky=true
+            elseif CFG.MULTI_GUARD and other_group_near(i,ex,ey,CFG.MULTI_GUARD_RANGE) then risky=true end
+        end
         if (core or early) and not risky and r(0x0622+i)==0x00 and in_map_region(ex,ey) and (h.target~=i or h.target_moves<target_limit)
             and not (h.given_up and h.given_up[i]) then
             local p=analysis.path_to(ex,ey)
@@ -1966,7 +2643,13 @@ local function choose_hunt(o,analysis,loot_choice,x,y,dungeon_floor,floor_key,fi
         and #best.path>=loot_choice.route.steps then return nil end
     if not best then return nil end
     best.clear=clear or nil
-    if h.target~=best.slot then h.target=best.slot;h.target_moves=0 end
+    if h.target~=best.slot then h.target=best.slot;h.target_moves=0;h.best_len=nil end
+    -- 06.12. [Nutzer: "moeglichst Erstschlag"]: Rostdrachen-Farmziel nur von hinten (siehe dodge_vm).
+    h.ipfarm_target=cores[best.slot]~=nil and cores[best.slot].ipfarm or nil
+    -- 02.12. [Nutzer, DE-Lauf 184021 Etage 58]: Klotz 2 Felder vor dem Ziel aufgegeben - gezaehlt waren auch
+    -- Ausweichschritte, Fluchtrueckzuege und Zwischenkaempfe. Jetzt zaehlen nur Zuege ohne neuen Bestabstand.
+    local len=#best.path
+    if not h.best_len or len<h.best_len then h.best_len=len;h.target_moves=0 end
     return best
 end
 -- 30.11. Zufall [US-Decomp system/random.c; DE Testraum 30.11.: 60 Bilder ohne Eingabe -> Zeiger unveraendert]:
@@ -2462,6 +3145,30 @@ local function stalk_plan(analysis,x,y,slot)
     if best then return 'move',best end
     return 'swing'
 end
+local function heal_tile_risk_ok(hpath,x0,y0)
+    if IPF.floor()<(CFG.HEAL_TILE_SAFE_FROM or 999) then return true end
+    -- Heilzauber bezahlbar? Dann kein Umweg zum Heilfeld.
+    local oko,o=pcall(function() return state.decode_now and state.decode_now() end)
+    if oko and o and o.party then
+        local costs={[0x19]=3,[0x1A]=8,[0x1B]=16}
+        for _,c in ipairs(o.party) do
+            if c.valid and c.hp>0 and c.status==0 then
+                for _,id in ipairs(c.spells or {}) do if costs[id] and c.mp>=costs[id] then return false,'spell' end end
+            end
+        end
+    end
+    -- Kein wacher Gegner nahe am Weg.
+    local gap=CFG.HEAL_TILE_ENEMY_GAP or 2
+    local list=enemy_map()
+    local px,py=x0,y0
+    for _,d in ipairs(hpath or {}) do
+        px,py=px+d.dx,py+d.dy
+        for _,e in ipairs(list) do
+            if not e.core and math.max(math.abs(e.x-px),math.abs(e.y-py))<=gap then return false,'enemy' end
+        end
+    end
+    return true
+end
 local function heal_tile_needed()
     local hp,mx,low=party_hp()
     if mx==0 or hp>=mx then return nil end
@@ -2604,6 +3311,7 @@ if not monitor_loader and package.config:sub(1,1)=='\\' then
     monitor_loader,monitor_load_error=loadfile(legacy_path(SCRIPT_DIR..'lufia_live_monitor.lua'))
 end
 local monitor_module=assert(monitor_loader,monitor_load_error)()
+state.decode_now=function() return monitor_module.core.decode(r) end
 state.decode=function() return monitor_module.core.decode(r) end
 -- 19.11. Feldphase auch auf Kantenwand-/Graskacheln mit Belegungsbit (31/09/19/29/39).
 if CFG.EDGE_WALLS and monitor_module.core then monitor_module.core.edge_actor_tiles=true end
@@ -2626,6 +3334,168 @@ local loot_module=load_strategy('lufia_loot.lua')
 -- 29.11. Gegnerdaten (Muster, Immunitaet, Elemente); fehlt die Datei, laeuft alles wie zuvor.
 local enemy_patterns=nil
 do local ok,m=pcall(load_strategy,'lufia_enemy_patterns.lua');if ok then enemy_patterns=m end end
+-- 05.12. Sofort-Tod-immune Art (ohne Kloetze) und Zahl angelegter Todeswaffen (fuer Fluchtregeln im Kampf).
+state.species_immune=function(id)
+    local sp=enemy_patterns and enemy_patterns.species[id]
+    return sp~=nil and sp.death_immune==true and not (CFG.HUNT_CORE_IDS_SET or {})[id]
+end
+state.deadly_weapons_equipped=function()
+    local set={[0x045]=true,[0x07D]=true,[0x092]=true}
+    local n=0
+    for i=0,math.min(r(0x0A7A),4)-1 do
+        local id=r(0x0A7B+i)
+        if id<=6 then
+            local p=0x0BAD+id*0xBE
+            local w=(r(p+0x66)+256*r(p+0x67))%0x200
+            if set[w] then n=n+1 end
+        end
+    end
+    return n
+end
+-- 02.12. Bewegungsvorhersage je Muster (lufia_enemy_motion.lua); fehlt die Datei, kein Ausweichen nach Vorhersage.
+do
+    local ok,m=pcall(load_strategy,'lufia_enemy_motion.lua')
+    if ok then state.motion=m else log('Bewegungsvorhersage nicht geladen: '..tostring(m)) end
+end
+-- 05.12. Gemeinsame Gegner-Skript-VM, NUR BEOBACHTEND (CFG.EVM_LOG): je Entscheidung mit Gegner in der Naehe wird
+-- die Welt gelesen (Karte als Kopie, Zufall, Gegnerfelder); bei der naechsten Entscheidung wird Maxims echte Aktion
+-- aus seiner Lage abgeleitet (Schritt = 1 Feld weiter, Schlag = swing_once) und die VM-Vorhersage ueber 1..EVM_K
+-- Aktionen gegen die echte Lage geprueft. Kette reisst bei Kampf, Etagenwechsel oder nicht ableitbarer Aktion.
+local evm=nil
+do
+    if CFG.EVM_LOG or CFG.DODGE_VM then
+        local ok,m=pcall(load_strategy,'lufia_enemy_vm.lua')
+        if ok and type(m)=='table' and m.simulate then
+            local io=m.bizhawk_io(memory)
+            io.map_key=function() return state.floor end   -- Zellwoerter/Feldarten je Etage zwischenspeichern
+            if m.rom_ok(io) then evm={m=m,io=io,hist={},fs={},seen_unknown={},miss=0}
+            else log('Gegner-VM: ROM-Skripte nicht lesbar - Beobachtung aus') end
+        else log('Gegner-VM nicht geladen: '..tostring(m)) end
+    end
+end
+local function evm_near(x,y,range)
+    for i=8,39 do
+        if r(0x0622+i)==0 then
+            local ex,ey=r(0x06BA+i),r(0x06E2+i)
+            if (ex~=0 or ey~=0) and math.max(math.abs(ex-x),math.abs(ey-y))<=range then return true end
+        end
+    end
+    return false
+end
+local function evm_floor_report(reason)
+    if not evm then return end
+    local fs=evm.fs
+    local t={}
+    for k=1,CFG.EVM_K do
+        local s=fs[k]
+        if s then t[#t+1]=string.format('k%d=%d/%d/u%d',k,s.ok,s.ok+s.bad,s.uns) end
+    end
+    if #t>0 or (fs.kampf or 0)>0 then
+        record_event('evm_floor',string.format('reason=%s;floor=%d;%s;zeiger=%d/%d;kampf=%d;kampf_mit_kontakt=%d;kontakt_ohne_kampf=%d;fehler=%d',
+            reason,evm.floor or state.floor,table.concat(t,';'),fs.zok or 0,fs.zn or 0,fs.kampf or 0,fs.kampf_kontakt or 0,fs.kontakt_ohne or 0,fs.err or 0))
+    end
+    evm.fs={};evm.miss=0;evm.hist={}
+end
+local function evm_check(x,y,now)
+    local M=evm.m
+    local H=evm.hist
+    local last=H[#H]
+    local fs=evm.fs
+    -- Aktion ableiten
+    local step
+    local dx,dy=x-last.x,y-last.y
+    local sw=(state.evm_swing or 0)-last.swing
+    if math.abs(dx)+math.abs(dy)==1 and sw==0 then
+        local name=dx==1 and 'Right' or dx==-1 and 'Left' or dy==1 and 'Down' or 'Up'
+        step={kind='step',x=x,y=y,f=M.DIR_OF[name],held=M.HELD[name]}
+    elseif dx==0 and dy==0 and sw==1 then step={kind='B',x=x,y=y,held=0} end
+    if not step then evm.hist={};return end
+    last.step=step
+    if state.battles==last.battles+1 then
+        -- Kampf in dieser Aktion: hatte die VM nach der Aktion einen Kontakt?
+        local ok,fr=pcall(M.forecast,last.world,{step})
+        fs.kampf=(fs.kampf or 0)+1
+        if ok and fr[1] and #fr[1].contacts>0 then fs.kampf_kontakt=(fs.kampf_kontakt or 0)+1 end
+        evm.hist={};return
+    end
+    if not now then evm.hist={};return end
+    local ist={}
+    for _,e in ipairs(now.list) do ist[e.slot]=e end
+    local n=#H
+    for k=1,math.min(CFG.EVM_K,n) do
+        local steps={}
+        for j=n-k+1,n do steps[#steps+1]=H[j].step end
+        local ok,frames,wend=pcall(M.forecast,H[n-k+1].world,steps,{stop_on_contact=false})
+        local fr=ok and frames[k]
+        if not fr then fs.err=(fs.err or 0)+1;break end
+        local s=fs[k] or {ok=0,bad=0,uns=0};fs[k]=s
+        for slot,pe in pairs(fr.enemies) do
+            local q=ist[slot]
+            if math.max(math.abs(pe.x-x),math.abs(pe.y-y))<=CFG.EVM_RANGE or (q and math.max(math.abs(q.x-x),math.abs(q.y-y))<=CFG.EVM_RANGE) then
+                local j=M.judge(pe,q)
+                if j=='ok' then s.ok=s.ok+1
+                elseif j=='falsch' then
+                    s.bad=s.bad+1
+                    if k==1 and evm.miss<CFG.EVM_MISS_PER_FLOOR then
+                        evm.miss=evm.miss+1
+                        local e0=M.find(H[n].world,slot)
+                        record_event('evm_miss',string.format('floor=%d;slot=%d;pat=%02X;cur=%03X;akt=%s;von=%d,%d,%d;soll=%d,%d,%d;ist=%s',
+                            state.floor,slot,e0 and e0.pat or 0,e0 and e0.cur or 0,step.kind=='B' and 'B' or tostring(step.f),
+                            e0 and e0.x or 0,e0 and e0.y or 0,e0 and e0.f or 0,pe.x,pe.y,pe.f,q and string.format('%d,%d,%d',q.x,q.y,q.f) or 'weg'))
+                    end
+                else s.uns=s.uns+1 end
+            end
+        end
+        if k==1 then
+            if not wend.g.lost then
+                fs.zn=(fs.zn or 0)+1
+                if wend.g.idx==r(0x0559) then fs.zok=(fs.zok or 0)+1 end
+            end
+            if #fr.contacts>0 then fs.kontakt_ohne=(fs.kontakt_ohne or 0)+1 end
+            for _,e in ipairs(wend.list) do
+                local u=e.unsure
+                if u and u~='Zufall' and not evm.seen_unknown[u] then
+                    evm.seen_unknown[u]=true
+                    record_event('evm_unknown',string.format('floor=%d;grund=%s;slot=%d;pat=%02X;cur=%03X',state.floor,u,e.slot,e.pat or 0,e.cur or 0))
+                end
+            end
+        end
+    end
+end
+-- Aufruf je Wegentscheidung (vor der Aktion). Kosten nur, wenn ein Gegner nahe ist oder eine Pruefung aussteht.
+local function evm_observe(x,y)
+    if not evm then return end
+    if evm.floor~=state.floor then
+        if evm.floor then evm_floor_report('floor') end
+        evm.floor=state.floor
+    end
+    local H=evm.hist
+    local last=H[#H]
+    local pending=last and not last.step and last.floor==state.floor and state.actions==last.actions+1
+    if last and not pending and not last.step then evm.hist={};H=evm.hist;last=nil end
+    local near=evm_near(x,y,CFG.EVM_RANGE)
+    if not near and not pending then evm.hist={};return end
+    local ok,now=pcall(evm.m.read_world,evm.io)
+    if not ok then evm.fs.err=(evm.fs.err or 0)+1;evm.hist={};return end
+    evm.now,evm.now_frame=now,emu.framecount()   -- 05.12. dieselbe Welt nutzt das Ausweichen im selben Bild
+    if pending then
+        local okc,err=pcall(evm_check,x,y,now)
+        if not okc then evm.fs.err=(evm.fs.err or 0)+1;evm.hist={};log('Gegner-VM Pruefung: '..tostring(err)) end
+    end
+    if not near then evm.hist={};return end
+    H=evm.hist
+    H[#H+1]={world=now,x=x,y=y,floor=state.floor,actions=state.actions,battles=state.battles,swing=state.evm_swing or 0}
+    while #H>CFG.EVM_K do table.remove(H,1) end
+end
+-- 01.12. Kampfwissen der AC Reference [Community/US]: Gegneraktionen/-werte und Kampfformeln.
+local enemy_data,combat_model=nil,nil
+-- 06.12. Endkampf (Schadensschaetzung, Boss-Ausruestung, Schadenszaehler).
+local boss_module=nil
+do local okb,mb=pcall(load_strategy,'lufia_boss.lua');if okb then boss_module=mb else print('[AHNENBOT] lufia_boss.lua nicht geladen: '..tostring(mb)) end end
+do
+    local ok1,m1=pcall(load_strategy,'lufia_enemy_actions.lua');if ok1 then enemy_data=m1 end
+    local ok2,m2=pcall(load_strategy,'lufia_combat_model.lua');if ok2 then combat_model=m2 end
+end
 local loot_values=load_strategy('lufia_loot_values.lua')
 -- Raeummodus: Truhen-Fruehphase bis CLEAR_UNTIL_FLOOR, ohne Umweg-/Gegner-/Wertgrenzen.
 -- Gegner am Weg werden ohnehin bekaempft; die Gesundheitsgrenzen der Truhenwahl bleiben.
@@ -2636,6 +3506,18 @@ if CFG.CLEAR_UNTIL_FLOOR and loot_values.early then
     e.min_value=0;e.min_score=-math.huge
 end
 loot_values.skip_until_floor=CFG.CHEST_SKIP_UNTIL_FLOOR or nil
+-- 02.12. Tiefenmodus: Truhenwahl ab derselben Etage wie der Bot (CFG.DEEP_FROM; false = aus).
+if loot_values.deep then
+    -- 'ausruestung': erst aus (math.huge), checklist_report setzt from_floor=1, sobald alles da ist.
+    if type(CFG.DEEP_FROM)=='number' then loot_values.deep.from_floor=CFG.DEEP_FROM
+    elseif CFG.DEEP_FROM=='ausruestung' then loot_values.deep.from_floor=math.huge
+    else loot_values.deep=nil end
+end
+-- 02.12. Schatzraeume: dieselbe Erkennung fuer Truhenwahl (lufia_loot), Wegsuche und Jagd.
+if not CFG.TREASURE_ROOM_AVOID then loot_values.treasure_room=nil end
+if loot_values.treasure_room and loot_module.treasure_rooms then
+    state.treasure_rooms_fn=function(chests) return loot_module.treasure_rooms(chests,loot_values.treasure_room) end
+end
 local equipment_module=load_strategy('lufia_equipment.lua')
 local spell_module=load_strategy('lufia_field_spells.lua')
 local item_data_module=load_strategy('lufia_item_data.lua')
@@ -2674,6 +3556,49 @@ if CFG.BATTLE_LOG then
                 origin=state.last_battle_origin or '',names=names})
         end
         state.on_battle_end=function(reason) blog.finish(reason) end
+        -- 01.12. Berechnete Gefahr eines Trupps (Kampfmodell + AC-Gegnerdaten) mit der aktuellen Gruppe.
+        -- Gruppenwerte aus den Figurendatensaetzen (+0x29.. Gesamtwerte, US-Decomp); ohne plausible Werte nil.
+        -- Zwischenspeicher je Bild und Artenliste (die Wegplanung fragt oft).
+        local model_cache={}
+        state.model_fight=function(ids)
+            if not (CFG.COMBAT_MODEL and combat_model and enemy_data) or #ids==0 then return nil end
+            -- 03.12. [Nutzer]: "Paraklotz auf jeden Fall jagen - nicht toedlich, kaum Zauberabwehr, in einer Runde
+            -- erledigt". Das Modell kennt die 75 % Escape nicht und hielt reine Klotz-Trupps fuer toedlich
+            -- (Lauf 214933 Etage 58/59). Reine Klotz-Trupps: nur das gelernte Gedaechtnis zaehlt.
+            do
+                local all_core=true
+                for _,id in ipairs(ids) do all_core=all_core and (CFG.HUNT_CORE_IDS_SET or {})[id]==true end
+                if all_core then return nil end
+            end
+            local key=tostring((emu and emu.framecount and emu.framecount()) or state.framecount or 0)..':'..table.concat(ids,'/')
+            if model_cache.key==key then return model_cache.val end
+            local party={}
+            for i=0,math.min(r(0x0A7A),4)-1 do
+                local id=r(0x0A7B+i);local p=r(0x0A80+2*i)+256*r(0x0A81+2*i)
+                if id<=6 and p==0x0BAD+id*0xBE then
+                    local function w(o) return r(p+o)+256*r(p+o+1) end
+                    local hp,mx,st=w(0x11),w(0x25),r(p+0x0F)
+                    if hp>0 and math.floor(st/4)%2==0 then
+                        local m={hp=hp,max_hp=mx,atp=w(0x29),dfp=w(0x2B),mgr=w(0x35),back=i>=2,
+                            deadly=({[0x045]=true,[0x07D]=true,[0x092]=true})[w(0x66)%0x200] or false}
+                        if m.atp<=0 or m.atp>=1000 or m.dfp<=0 or m.dfp>=1000 or m.mgr<=0 or m.mgr>=1000 then
+                            model_cache={key=key,val=nil};return nil
+                        end
+                        party[#party+1]=m
+                    end
+                end
+            end
+            local enemies={}
+            for _,id in ipairs(ids) do
+                local st=enemy_data.stats[id]
+                if not st then model_cache={key=key,val=nil};return nil end
+                enemies[#enemies+1]={species=id,hp=st.hp}
+            end
+            local immune=function(sp) local x=enemy_patterns and enemy_patterns.species[sp];return x~=nil and x.death_immune==true end
+            local ok,f=pcall(combat_model.fight,enemies,party,enemy_data.actions,enemy_data.stats,immune)
+            model_cache={key=key,val=ok and f or nil}
+            return model_cache.val
+        end
         -- Feldgegner-Slot -> erwarteter Gruppenschaden (Anteil Max-KP) und "gefaehrlich".
         -- Arten ueber 7E:F756 [DE gemessen: 477/478 Nahkontakte passend].
         state.enemy_danger=function(slot)
@@ -2692,6 +3617,14 @@ if CFG.BATTLE_LOG then
             for _,id in ipairs(ids) do
                 s_avoid=s_avoid or (CFG.AVOID_SPECIES or {})[id]~=nil
                 s_care=s_care or (CFG.CAREFUL_SPECIES or {})[id]~=nil
+            end
+            -- 01.12.: berechnete Gefahr (Kampfmodell) - die hoehere Schaetzung zaehlt; Sofort-Tod-Risiko
+            -- macht einen Trupp gefaehrlich bzw. toedlich.
+            local mf=state.model_fight(ids)
+            if mf then
+                loss=math.max(loss or 0,mf.loss)
+                if mf.death>=CFG.DANGER_MODEL_DEATH or mf.loss>=CFG.DANGER_MODEL_DEADLY then s_avoid=true
+                elseif mf.death>=0.20 then s_care=true end
             end
             if not loss then
                 if s_avoid or s_care then return 0,true,s_avoid end
@@ -2715,12 +3648,69 @@ if CFG.BATTLE_LOG then
             if #ids==0 then return false end
             local loss=blog_module.group_danger(blog.memory,ids,CFG.DANGER_MIN_BATTLES)
             local deadly=loss~=nil and loss>=CFG.DANGER_DEADLY_LOSS
+            -- 01.12.: berechnete Gefahr wie im Feld (protokolliert, wenn erst das Modell den Trupp toedlich macht).
+            local mf=state.model_fight(ids)
+            if mf then
+                local learned=loss
+                loss=math.max(loss or 0,mf.loss)
+                if (mf.death>=CFG.DANGER_MODEL_DEATH or mf.loss>=CFG.DANGER_MODEL_DEADLY) and not deadly then
+                    deadly=true
+                    record_event('danger_model',string.format('ids=%s;loss=%.2f;death=%.2f;rounds=%.1f;learned=%s',
+                        table.concat(ids,'/'),mf.loss,mf.death,mf.rounds,tostring(learned)))
+                end
+            end
             for _,id in ipairs(ids) do
                 if (CFG.AVOID_SPECIES or {})[id] then deadly=true end
                 local d=blog_module.danger(blog.memory,id,CFG.DANGER_MIN_BATTLES)
                 if d and d.battles>0 and d.wipes/d.battles>=CFG.DANGER_DEADLY_WIPES then deadly=true end
             end
             return deadly,loss
+        end
+        -- 03.12.: hoechste gelernte Niederlagenquote einer Art des Trupps (nil = keine Art mit genug Kaempfen).
+        state.group_wipe_rate=function(ids)
+            local worst
+            for _,id in ipairs(ids or {}) do
+                local d=blog_module.danger(blog.memory,id,CFG.DANGER_MIN_BATTLES)
+                if d and d.battles>0 then worst=math.max(worst or 0,d.wipes/d.battles) end
+            end
+            return worst
+        end
+        -- 03.12.: bekannter Killer = Speedrun-"Avoid"-Art oder Art mit Niederlagenquote >= KILLER_WIPES bei
+        -- mindestens KILLER_MIN_BATTLES Kaempfen (Stand 03.12.: Gigatruhe 7/19, Liebeswuerger 2/8).
+        state.is_killer=function(ids)
+            for _,id in ipairs(ids or {}) do
+                if (CFG.AVOID_SPECIES or {})[id] then return true end
+                local d=blog_module.danger(blog.memory,id,CFG.KILLER_MIN_BATTLES)
+                if d and d.battles>0 and d.wipes/d.battles>=CFG.KILLER_WIPES then return true end
+            end
+            return false
+        end
+        -- 02.12. [Nutzer] Tiefenmodus: jeder Trupp ist toedlich (Feld und Kampf).
+        do
+            local base_ed,base_bd=state.enemy_danger,state.battle_deadly
+            state.enemy_danger_base=base_ed
+            -- 02.12. [Nutzer]: Klotz-Trupps (Kern-Arten) ausgenommen - die werden immer gejagt.
+            local function core_actor(actor)
+                for j=0,5 do if CORE_IDS[r(0x1F756+10*(actor-0x50)+j)] then return true end end
+                return false
+            end
+            state.enemy_danger=function(slot)
+                local actor=r(0x05FA+slot)
+                if deep_mode() and actor>=0x50 and actor<0x70 and not core_actor(actor) then
+                    local loss=base_ed(slot)
+                    return loss or 0,true,true
+                end
+                return base_ed(slot)
+            end
+            state.battle_deadly=function(ids)
+                local core=false
+                for _,id in ipairs(ids) do core=core or CORE_IDS[id]==true end
+                if deep_mode() and #ids>0 and not core then
+                    local _,loss=base_bd(ids)
+                    return true,loss or 0
+                end
+                return base_bd(ids)
+            end
         end
         -- 28.11. Feldgegner-Tempo (nur lesen): Art(en) je Feldplatz ueber 7E:F756 wie enemy_danger.
         local tempo={path=CFG.RUN_ROOT..'gegner_tempo.txt',mem={},prev={},dirty=false}
@@ -2920,6 +3910,9 @@ local function make_recovery(item_id,mp_trigger)
     no_spell_threshold=CFG.POTION_NO_SPELL_THRESHOLD,
     -- 24.11. [Nutzer]: Heilsirup heilt eine lebende Figur unter 25 %, wenn sonst nichts heilen kann.
     heal_critical_below=item_id==9 and CFG.MIRACLE_HEAL_BELOW or nil,
+    -- 05.12. [Nutzer]: Heilsirup auch zum MP-Auffuellen (ohne andere MP-Items, Reserve zum Beleben).
+    miracle_mp_below=item_id==9 and CFG.MIRACLE_MP_BELOW or nil,
+    miracle_mp_min_stock=item_id==9 and CFG.MIRACLE_MP_MIN_STOCK or nil,
     -- 25.11. [Nutzer]: Kraftwasser erst, wenn einer Figur mindestens 30 KP fehlen (oder sie kritisch ist).
     min_missing=item_id==2 and CFG.KRAFTWASSER_MIN_MISSING or nil,
     max_uses=(item_id==8 or item_id==9 or item_id==0x0A) and 4 or (item_id>=5 and item_id<=7) and 1 or (item_id>=0x11 and item_id<=0x16) and 20 or 40,
@@ -2995,6 +3988,22 @@ if CFG.AUTO_CURSE_LIFT then
 end
 state.healing=recovery_controllers[1]
 if CFG.AUTO_CAPSULE_FEED then
+    -- 05.12.: Item-IDs der Checkliste (fuer den Fuetter-Schutz) einmal sammeln.
+    do
+        local ids={[0x02C]=true}   -- Fluchheiler [Nutzer 05.12.: "1 Fluchheiler fuer Maxim ist wichtig"]
+        local c=loot_values.checklist or {}
+        local function add(list) for _,id in ipairs(list or {}) do ids[id]=true end end
+        for _,id in pairs(c.items or {}) do ids[id]=true end
+        for _,l in pairs(c.any_item or {}) do add(l) end
+        for _,g in pairs(c.at_least or {}) do
+            add(g.items)
+            for _,grp in ipairs(g.groups or {}) do
+                add(grp.items)
+                for _,combo in ipairs(grp.combos or {}) do add(combo) end
+            end
+        end
+        state.checklist_ids=ids
+    end
     local okc,cf=pcall(load_strategy,'lufia_capsule_feed.lua')
     if okc then
         state.capsule_feed=cf.new({read8=r,frame=frame,
@@ -3009,8 +4018,13 @@ if CFG.AUTO_CAPSULE_FEED then
             -- 27.11. [Nutzer]: Items aus blauen Truhen nie verfuettern. Blau = im Lauf aus blauer Truhe
             -- erhalten, oder schon beim Start im Beutel (nach einer Niederlage bleiben nur blaue Items).
             -- 29.11.: Prioritaetsitems (Todeswaffen, Gotteshand) ebenfalls nie verfuettern.
-            protected=function(id) return state.blue_items and state.blue_items[id]
-                or loot_values.priority_items and loot_values.priority_items[id] and true or false end,
+            -- 05.12. [Serie F1 Lauf 3: Dekarschwert auf Etage 89 verfuettert]: alle Checklisten-Teile (Dekarschwert,
+            -- Finisher, Todeswaffen, Kombi-Teile wie Fluchheiler 0x02C) nie verfuettern.
+            -- 06.12. [Nutzer]: vor dem Endkampf alle Reste verfuettern (Vorraete/Fluchheiler schuetzt cfg.supplies).
+            protected=function(id) if state.boss_mode then return false end
+                return state.blue_items and state.blue_items[id]
+                or loot_values.priority_items and loot_values.priority_items[id]
+                or state.checklist_ids and state.checklist_ids[id] and true or false end,
             equipment_settled=function()
                 local e=state.equipment
                 if not e or not e.enabled or e.disabled then return true end
@@ -3021,7 +4035,11 @@ if CFG.AUTO_CAPSULE_FEED then
                 if kind~='capsule_input' then log('KAPSEL '..kind..': '..details) end
             end})
     else log('Kapsel-Fuettern nicht geladen: '..tostring(cf)) end
-    if state.capsule_feed and type(CFG.CAPSULE_RANDOM_PICK)=='table' then
+    -- 05.12. [Nutzer]: Start mitten in der Hoehle (Speicherstand, z. B. Etage 58 mit Fran) -> das gespeicherte
+    -- Kapselmonster behalten, nicht neu auslosen.
+    local deep_start=r(0x1E696)>2
+    if state.capsule_feed and deep_start then record_event('capsule_pick','keep;raw_floor='..r(0x1E696)) end
+    if state.capsule_feed and not deep_start and type(CFG.CAPSULE_RANDOM_PICK)=='table' then
         local sum=0
         for id=0,6 do sum=sum+(CFG.CAPSULE_RANDOM_PICK[id] or 0) end
         if sum>0 then
@@ -3146,8 +4164,19 @@ if CFG.AUTO_EQUIP and CFG.AUTO_ACCESSORIES then
             end
             return nil,item_state
         end
-        return item_data_module.plan_member(items,o,index,
-            valuation and {weights=valuation.stat_weights,ip=valuation_ip} or nil)
+        -- 01.12. [Nutzer]: ab Etage 99 (vor dem Endgegner) keine Todeswaffe mehr anlegen - nach dem Fluchheiler
+        -- legt Optimal/Ausruestung die beste normale Waffe an.
+        -- 06.12. [Nutzer]: Endkampf - Waffe/Stein nach geschaetztem Boss-Schaden ueber 3 Runden (Bruchteil-IP,
+        -- starke IP, ANG); verfluchte Teile nie.
+        if state.boss_mode and boss_module then
+            return boss_module.plan_member(items,o,index,{ip_table=item_data_module.IP,
+                atp=function(c) return r(c.ptr+0x29)+256*r(c.ptr+0x2A) end,
+                gauge=function(c) return r(c.ptr+0xBC) end})
+        end
+        local df=state.dungeon_floor_now and state.dungeon_floor_now() or nil
+        local opts=valuation and {weights=valuation.stat_weights,ip=valuation_ip} or {}
+        if df and df>=healing_module.RELEASE_DEADLY_FROM_FLOOR then opts.weapon_wearer={} end
+        return item_data_module.plan_member(items,o,index,opts)
     end
 end
 if CFG.AUTO_BATTLE_CONTROL and CFG.COMBAT_MODE=='attack' then
@@ -3189,6 +4218,34 @@ if CFG.AUTO_BATTLE_CONTROL and CFG.COMBAT_MODE=='attack' then
             end,
             -- 29.11. [Nutzer, Meuchler Etage 37]: schnelle Arten (Felder je Bewegung) -> alles raushauen.
             enemy_fast=function(ids) return state.enemy_fast and state.enemy_fast(ids) or nil end,
+            force_allout=function() return state.force_allout==true end,
+            ip_save=function(id)
+                if state.boss_mode then return false end
+                -- 06.12. IP-Farmen: im Farmkampf und danach bis zum Endgegner spart die ganze Gruppe.
+                if state.ipfarm or state.ipfarm_done then return true end
+                return CFG.IP_SAVE_DEKAR_FROM~=nil and id==5 and IPF.floor()>=CFG.IP_SAVE_DEKAR_FROM
+            end,
+            ipfarm=function() return state.ipfarm~=nil and state.ipfarm.active end,
+            ipfarm_careful=function() return IPF.floor()>=(CFG.IPFARM_CAREFUL_FROM or 98) end,
+            -- 06.12. Beutelplatz (0..95) eines Items mit Bestand, sonst nil [Beutel 7E:0A8D, Wort = Menge<<9 | Item].
+            bag_slot=function(item)
+                for i=0,95 do
+                    local w=r(0x0A8D+2*i)+256*r(0x0A8E+2*i)
+                    if w%0x200==item and w>=0x200 then return i end
+                end
+                return nil
+            end,
+            ipfarm_finishing=function() return state.ipfarm~=nil and state.ipfarm.finishing end,
+            ipfarm_finish=function(reason)
+                if state.ipfarm and not state.ipfarm.finishing then
+                    state.ipfarm.finishing=true;state.ipfarm.reason=reason
+                    record_event('ipfarm_finish','grund='..tostring(reason))
+                    log('IP-FARMEN: Drachen jetzt besiegen ('..tostring(reason)..').')
+                end
+            end,
+            -- 06.12. Endkampf: nur Schaden (lufia_boss.lua).
+            boss_mode=function() return state.boss_mode==true end,
+            boss=boss_module,
             -- 29.11. [Referenz, Arten ueber ROM-Werte]: Sofort-Tod-Immunitaet und Elementfaktor je Art.
             death_immune=function(species)
                 local sp=enemy_patterns and enemy_patterns.species[species]
@@ -3202,7 +4259,12 @@ if CFG.AUTO_BATTLE_CONTROL and CFG.COMBAT_MODE=='attack' then
                 for _,x in ipairs(sp.weak or {}) do if x==element then f=f*2 end end
                 for _,x in ipairs(sp.resist or {}) do if x==element then f=f*0.5 end end
                 return f
-            end})
+            end,
+            -- 01.12.: Kampfmodell (Zielwahl, Zauber nach Toetungsschwelle, berechnete Gefahr).
+            combat_model=CFG.COMBAT_MODEL and combat_model or nil,
+            enemy_data=CFG.COMBAT_MODEL and enemy_data or nil,
+            enemy_stats=CFG.COMBAT_MODEL and enemy_data and function(species) return enemy_data.stats[species] end or nil},
+            {use_targets=CFG.SMART_TARGETS,use_kill_spells=CFG.KILL_SPELLS})
     else log('Kampfcontroller nicht geladen: '..tostring(bc)) end
 end
 local equipment=equipment_module.new({read8=r,frame=frame,accessory_plan=accessory_plan,
@@ -3252,6 +4314,10 @@ local function friendly_end(reason)
     local s=tostring(reason or '')
     local counts=state.run_counts or {}
     if state.goal_complete or counts.success then return 'Ziel erreicht',true end
+    if s:find('Bosslogik fehlt noch') then return 'Bosslogik fehlt noch (Start auf Etage 99)' end
+    do local t=s:match('Endkampf beendet: ([^\n]*)');if t then return 'Endkampf: '..t:sub(1,90) end end
+    if s:find('Endkampf gestoppt') then return 'Endkampf: Sicherheitsstopp' end
+    if s:find('Endetage erreicht') then return 'Endetage erreicht (Speicherstand fuer den Endkampf)' end
     if s:find('Ausgang der Ahnenhoehle') then return 'Gruppe besiegt (zurueck am Hoehleneingang)' end
     if s:find('Pfad nicht gefunden') then return 'Kein Weg zur Treppe gefunden' end
     if s:find('Bewegungsschleife') or s:find('ohne Fortschritt') or s:find('derselben Kante') then return 'Festgelaufen (Schleifenschutz)' end
@@ -3427,9 +4493,21 @@ local function checklist_report()
         record_event('checklist',string.format('complete=%d;%s',all and 1 or 0,txt))
         log('CHECKLISTE '..(all and 'KOMPLETT ' or '')..txt)
     end
+    -- 02.12. [Nutzer]: Tiefenmodus, sobald die noetige Ausruestung (DEEP_NEEDS) da ist; bleibt dann an.
+    if CFG.DEEP_FROM=='ausruestung' and not state.deep_ready then
+        local ready=true
+        for _,k in ipairs(CFG.DEEP_NEEDS or {}) do ready=ready and st[k]==true end
+        if ready then
+            state.deep_ready=true
+            if loot_values.deep then loot_values.deep.from_floor=1 end
+            record_event('deep_mode','on;reason=ausruestung;'..txt)
+            log('TIEFENMODUS an: noetige Ausruestung komplett ('..txt..').')
+        end
+    end
 end
 local function prof_report(reason)
     pcall(nav_report,reason)
+    pcall(evm_floor_report,reason)
     if state.tempo_save then pcall(state.tempo_save) end
     pcall(checklist_report)
     -- 27.11. [Nutzer]: Kapselbilanz (Schaden/Heilung) je Etagenwechsel und am Laufende.
@@ -3490,9 +4568,429 @@ local function swing_once()
     if battle() or field_input_blocked() then return false,false end
     local before=record_enemies()
     hold({B=true},CFG.GRASS_B_FRAMES)
+    state.evm_swing=(state.evm_swing or 0)+1   -- 05.12. Gegner-VM: Schlag erkennen
     idle(CFG.GRASS_WAIT_FRAMES)
     state.act_n=(state.act_n or 0)+1
     return record_enemies()~=before,before~=''
+end
+-- 02.12. Ausweichen/Anlaufen nach Bewegungsvorhersage (CFG.DODGE, lufia_enemy_motion.lua).
+local DIR_BY_NAME,DIR_BY_DELTA={}, {}
+for _,d in ipairs(DIRS) do DIR_BY_NAME[d.name]=d;DIR_BY_DELTA[d.dx..','..d.dy]=d end
+-- Begehbar fuer einen Schritt (wie der Rueckzug: Kanten, Tueren, kein Gras/Truhe); grass=true erlaubt Gras.
+local function field_open(x,y,nx,ny,grass)
+    local dir=DIR_BY_DELTA[(nx-x)..','..(ny-y)]
+    if not dir or not in_map_region(nx,ny) then return false end
+    if not edge_allowed(x,y,nx,ny,dir) or edge_is_blocked(x,y,dir) then return false end
+    local v=tile(nx,ny)
+    if v==0x08 or v==0x18 or v==0x28 or v==0x38 then return grass==true end
+    local dest=basetile(v)
+    return is_door_lane(nx,ny) or (CFG.EDGE_WALLS and (walk_tile(v) or is_door_portal(nx,ny)))
+        or (is_door_portal(nx,ny) and (dest==0 or dest==0x10 or dest==0x20)) or dest==0
+end
+-- Schritte bis (gx,gy) je Feld (Rueckwaerts-Breitensuche, Gras erlaubt); je Ziel und Etage zwischengespeichert.
+local function goal_field(gx,gy)
+    local k=gx..','..gy..':'..signature()..':'..state.floor
+    local c=state.goal_field
+    if c and c.key==k then return c.dist end
+    local dist={[key(gx,gy)]=0}
+    local queue={{gx,gy}};local head=1
+    -- Truhe (nicht begehbar): ihre begehbaren Nachbarn sind 1 Schritt vom Ziel.
+    local gv=tile(gx,gy)
+    if gv==0x02 or gv==0x03 then
+        for _,d in ipairs(DIRS) do
+            local nx,ny=gx+d.dx,gy+d.dy
+            local v=valid(nx,ny) and in_map_region(nx,ny) and tile(nx,ny)
+            if v and (walk_tile(v) or basetile(v)==0 or is_door_lane(nx,ny)) and not (v==0x08 or v==0x18 or v==0x28 or v==0x38) then
+                dist[key(nx,ny)]=1;queue[#queue+1]={nx,ny}
+            end
+        end
+        head=2
+    end
+    while head<=#queue and head<=9000 do
+        local p=queue[head];head=head+1
+        local pd=dist[key(p[1],p[2])]
+        for _,d in ipairs(DIRS) do
+            local qx,qy=p[1]-d.dx,p[2]-d.dy
+            local qk=key(qx,qy)
+            if dist[qk]==nil and valid(qx,qy) and field_open(qx,qy,p[1],p[2],true) then
+                dist[qk]=pd+1;queue[#queue+1]={qx,qy}
+            end
+        end
+    end
+    state.goal_field={key=k,dist=dist}
+    return dist
+end
+-- 05.12. [Nutzer: "Ausweichen viel praeziser", "Kaempfe moeglichst von hinten beginnen", "Gegner, die wirklich im
+-- Weg stehen: entschlossen kaempfen mit Erstschlag"] Ausweichen mit der exakten Gegner-VM (lufia_enemy_vm.lua,
+-- Testskript 05.12.: Vorhersage 100 %). Liefert alt ('Up'/'Down'/'Left'/'Right'/'wait'/nil), vm_safe (gewaehlter
+-- Schritt laut VM ohne Kampf ueber DODGE_VM_H Aktionen -> Wachen mit Standbild-Lagen duerfen ihn nicht sperren)
+-- oder 'fallback' (VM nicht nutzbar -> altes Bewegungsmodell).
+local function evm_world_now()
+    if evm.now and evm.now_frame==emu.framecount() then return evm.now end
+    local ok,w=pcall(evm.m.read_world,evm.io)
+    if not ok then evm.fs.err=(evm.fs.err or 0)+1;return nil end
+    evm.now,evm.now_frame=w,emu.framecount()
+    return w
+end
+local function evm_trigger(x,y,range)
+    for i=8,39 do
+        if r(0x0622+i)==0 and r(0x0736+i)%128<64 then
+            local ex,ey=r(0x06BA+i),r(0x06E2+i)
+            -- verschwunden (0,0): Erscheinungsziel 7F:DB4C zaehlt (Teleporter)
+            if ex==0 and ey==0 then ex,ey=r(0x1DB4C+2*i),r(0x1DB4D+2*i) end
+            if (ex~=0 or ey~=0) and math.max(math.abs(ex-x),math.abs(ey-y))<=range then return true end
+        end
+    end
+    return false
+end
+local function dodge_vm(x,y,dir,goal,gx,gy,P)
+    if not evm_trigger(x,y,CFG.DODGE_VM_TRIGGER) then return nil,true end
+    local w=evm_world_now()
+    if not w then return 'fallback' end
+    local M=evm.m
+    local tx,ty=stairs()
+    local field=goal_field(goal.x or gx,goal.y or gy)
+    local fs=CFG.FIRST_STRIKE
+    local hunt_slot=goal.kind=='hunt' and goal.slot or nil
+    local h=state.hunt
+    local patient=not (h and h.target_moves and h.target_moves>=CFG.FIRST_STRIKE_PATIENCE)
+        or (h and h.ipfarm_target and hunt_slot==h.target) or false
+    -- Wunschkontakt: mit Erstschlag-Wunsch nur 7F (nach FIRST_STRIKE_PATIENCE Jagdzuegen auch 3F), ungewollte Klassen
+    -- mit dem Zielgegner meiden; ohne: jeder Kontakt mit dem Ziel ist willkommen (wie bisher).
+    local want_cls=fs and {['7F']=-3,['3F']=patient and 0.8 or -1.0,normal=patient and 1.6 or 0.4,BF=2.4,['80']=3.2} or M.WANT
+    local accept=fs and (patient and {['7F']=true} or {['7F']=true,['3F']=true}) or {['7F']=true,['3F']=true,normal=true}
+    local opts={H=CFG.DODGE_VM_H,max_nodes=CFG.DODGE_VM_MAX_NODES,
+        can=function(ax,ay,bx,by) return not (bx==tx and by==ty) and field_open(ax,ay,bx,by,false) end,
+        dist=function(ax,ay) return field[key(ax,ay)] end,
+        want=function(s) return s==hunt_slot end,want_cls=want_cls,
+        cost=P('COST'),bad_w=fs and math.max(P('BAD_W'),CFG.FIRST_STRIKE_BAD_W) or P('BAD_W'),
+        progress_w=P('PROGRESS_W'),wait_cost=P('WAIT_COST'),unsure_cost=CFG.DODGE_VM_UNSURE,
+        near_cost=CFG.DODGE_VM_NEAR2,near_cost3=CFG.DODGE_VM_NEAR3}
+    local okp,best,by=pcall(timed,'vmplan',M.plan,w,opts)
+    if not okp then
+        if not state.dodge_vm_error then state.dodge_vm_error=true;record_event('dodge_vm_error',tostring(best):sub(1,160)) end
+        return 'fallback'
+    end
+    local planned=by and by[dir.name]
+    state.vm_last={best=best and best.name,bc=best and best.contact,pc=planned and planned.contact,why='plan'}
+    if not best or not planned then return nil,false end
+    local fsx=evm.fs
+    local N=CFG.DODGE_VM_NO_PROGRESS
+    -- 2. Rueckgabewert 'engage': Kontakt ist geplant (Anlauf von hinten / Stufe c) -> keine Wache darf den Schritt sperren.
+    local ENG='engage'
+    local function choose(name,why,rec,safe)
+        fsx.vm_dodge=(fsx.vm_dodge or 0)+1
+        state.dodges=(state.dodges or 0)+1
+        state.vm_dodge_at=state.actions
+        record_event('dodge_vm',string.format('goal=%s;from=%s;to=%s;why=%s;cls=%s;slot=%s;tiefe=%s;score=%.2f>%.2f',
+            goal.kind,dir.name,name,why,tostring(rec.cls),tostring(rec.slot),tostring(rec.depth),planned.score,rec.score))
+        if safe~=nil then return name,safe end
+        return name,(rec.contact==0 and not rec.want and not rec.unsure)
+    end
+    -- Tiefere Suche nach einem Anlauf, der im Ruecken eines der Gegner (slots) endet (Klassen acc).
+    local function engage(slots,why,acc)
+        local set,any={},false
+        local ban=state.engage_ban or {}
+        for _,s in ipairs(slots) do if not (ban[s] and state.actions<ban[s]) then set[s]=true;any=true end end
+        if not any then return nil end
+        local o2={}
+        for k,v in pairs(opts) do o2[k]=v end
+        o2.H=CFG.DODGE_VM_HUNT_H;o2.only_want=true;o2.accept=acc or accept;o2.dist=nil
+        o2.want=function(s) return set[s]==true end
+        local ok2,hb=pcall(timed,'vmplan',M.plan,w,o2)
+        if ok2 and hb and hb.want then
+            fsx.vm_engage=(fsx.vm_engage or 0)+1
+            if hb.name==dir.name then
+                record_event('engage_vm',string.format('why=%s;dir=%s;cls=%s;slot=%s;tiefe=%d',why,dir.name,hb.cls,tostring(hb.slot),hb.depth))
+                return dir.name,hb
+            end
+            return (choose(hb.name,why,hb,ENG)),hb
+        end
+        return nil
+    end
+    local function commit(hb,acc)
+        state.vm_commit={slot=hb.slot,acc=acc,n=1,battles=state.battles,floor=state.floor,
+            limit=math.min(CFG.DODGE_VM_COMMIT_MAX,(hb.depth or 0)+CFG.DODGE_VM_COMMIT_SLACK),visits={[key(x,y)]=1}}
+    end
+    local function set_mode(m,why)
+        local pr=state.dodge_progress
+        if pr and pr.mode~=m then
+            pr.mode=m
+            record_event('vm_mode',string.format('mode=%s;why=%s;goal=%s;since=%d;slot=%s;cls=%s',m,why,goal.kind,pr.since,
+                tostring(planned.slot),tostring(planned.cls)))
+        end
+    end
+    -- Fortschritt zum Ziel: Zaehler fuer die Stufen a/b/c (nur Entscheidungen, bei denen ein Gegner stoert).
+    local gk=(goal.kind or '?')..':'..tostring(goal.x or gx)..','..tostring(goal.y or gy)
+    local dnow=field[key(x,y)] or math.huge
+    local pr=state.dodge_progress
+    if not pr or pr.goal~=gk then pr={goal=gk,best=dnow,since=0,c=0};state.dodge_progress=pr end
+    if dnow<pr.best then pr.best=dnow;pr.since=0;pr.c=0;pr.b=0;pr.mode=nil end
+    -- Serie 05.12. #2 (6x Schleifenschutz): nach Pendeln direkt Stufe c, ohne Ausweichen und Anlauf.
+    local forced=state.vm_force_c_until and state.actions<state.vm_force_c_until
+    if forced then pr.since=math.max(pr.since,3*N);pr.c=N;state.vm_commit=nil end
+    -- Steht ein Gegner still (gleiches Feld ueber DODGE_VM_STILL Entscheidungen)?
+    state.vm_still=state.vm_still or {}
+    local vs=state.vm_still
+    for _,e in ipairs(w.list) do
+        if e.flags%128<64 and math.max(math.abs(e.x-x),math.abs(e.y-y))<=4 then
+            local s=vs[e.slot]
+            if s and s.x==e.x and s.y==e.y then s.n=s.n+1 else vs[e.slot]={x=e.x,y=e.y,n=0} end
+        end
+    end
+    -- b) Begonnenen Anlauf durchziehen, solange die VM ihn noch fuer moeglich haelt.
+    local cm=state.vm_commit
+    if cm and (cm.battles~=state.battles or cm.floor~=state.floor) then
+        cm=nil;state.vm_commit=nil
+    end
+    if cm then
+        local tk=key(x,y)
+        cm.visits[tk]=(cm.visits[tk] or 0)+1
+        -- Anlauf dauert laenger als geplant oder Maxim tritt auf der Stelle/pendelt: Gegner verhaelt sich anders
+        -- als vorhergesagt -> aufgeben und den Gegner eine Weile nicht mehr anlaufen.
+        if cm.n>=(cm.limit or CFG.DODGE_VM_COMMIT_MAX) or cm.visits[tk]>=3 then
+            record_event('vm_commit_lost',string.format('slot=%d;n=%d;why=%s',cm.slot,cm.n,cm.visits[tk]>=3 and 'pendeln' or 'zu_lang'))
+            state.engage_ban=state.engage_ban or {}
+            state.engage_ban[cm.slot]=state.actions+CFG.DODGE_VM_ENGAGE_BAN
+            cm=nil;state.vm_commit=nil
+        end
+    end
+    if cm and CFG.FIRST_STRIKE then
+        local name=engage({cm.slot},'anlauf',cm.acc)
+        if name then cm.n=cm.n+1;return name~=dir.name and name or nil,ENG end
+        record_event('vm_commit_lost',string.format('slot=%d;n=%d;why=vm',cm.slot,cm.n))
+        state.vm_commit=nil
+    end
+    -- Jagd: tiefere Suche nach einem Erstschlag-Anlauf auf das Jagdziel.
+    if hunt_slot and not forced then
+        local e=M.find(w,hunt_slot)
+        if e and math.abs(e.x-x)+math.abs(e.y-y)<=CFG.DODGE_VM_HUNT_H+1 then
+            local name,hb=engage({hunt_slot},'jagd')
+            if name then commit(hb,accept);return name~=dir.name and name or nil,ENG end
+        end
+    end
+    local better=best.name~=dir.name and planned.score-best.score>=CFG.DODGE_VM_MARGIN
+    local planned_safe=planned.contact==0 and not planned.unsure
+    if planned_safe and not better then return nil,true end
+    if planned.contact==0 and not better then return nil,false end
+    local unavoidable=planned.contact==1 and best.contact==1
+    local s=planned.slot and vs[planned.slot]
+    local still=planned.contact==1 and s~=nil and s.n>=CFG.DODGE_VM_STILL
+    -- Gegen Sofort-Tod immune Art im Trupp (Todeswaffen wirkungslos) - Kloetze ausgenommen (Jagdziele).
+    local function slot_immune(slot)
+        if not enemy_patterns then return false end
+        local actor=r(0x05FA+slot)
+        if actor<0x50 or actor>=0x70 then return false end
+        for j=0,5 do
+            local id=r(0x1F756+10*(actor-0x50)+j)
+            local sp=enemy_patterns.species[id]
+            if sp and sp.death_immune and not (CFG.HUNT_CORE_IDS_SET or {})[id] then return true end
+        end
+        return false
+    end
+    -- 05.12. [Nutzer]: Versperrt der Gegner den einzigen Weg (z. B. Zyklop in der Tuer)? Ziel nicht mehr erreichbar,
+    -- wenn sein Feld und die Kontaktfelder daneben gemieden werden.
+    local function blocks_path(slot)
+        local e=M.find(w,slot)
+        if not e then return false end
+        local avoid={}
+        local cols={e.x}
+        if M.probe_wide and M.probe_wide(e) then cols[2]=e.x+1 end
+        for _,cx in ipairs(cols) do
+            avoid[key(cx,e.y)]=true;avoid[key(cx+1,e.y)]=true;avoid[key(cx-1,e.y)]=true
+            avoid[key(cx,e.y+1)]=true;avoid[key(cx,e.y-1)]=true
+        end
+        avoid[key(x,y)]=nil
+        local tgx,tgy=goal.x or gx,goal.y or gy
+        local gkey=key(tgx,tgy)
+        local chest=goal.kind=='chest'
+        local seen={[key(x,y)]=true}
+        local q={{x,y}};local head=1
+        while head<=#q and head<=4000 do
+            local p=q[head];head=head+1
+            local pk=key(p[1],p[2])
+            if pk==gkey or chest and field[pk]==1 then return false end
+            for _,d in ipairs(DIRS) do
+                local nx,ny=p[1]+d.dx,p[2]+d.dy
+                local nk=key(nx,ny)
+                if not seen[nk] and not avoid[nk] and field[nk]~=nil
+                    and (nk==gkey or not (nx==tx and ny==ty)) and field_open(p[1],p[2],nx,ny,false) then
+                    seen[nk]=true;q[#q+1]={nx,ny}
+                end
+            end
+        end
+        return true
+    end
+    local blocking=planned.contact==1 and planned.slot~=nil and not forced and blocks_path(planned.slot)
+    local esc=unavoidable or blocking
+    local function blockers()
+        local slots={}
+        if planned.slot then slots[1]=planned.slot end
+        if blocking then return slots end
+        for _,e in ipairs(w.list) do
+            if e.flags%128<64 and e.slot~=planned.slot and math.max(math.abs(e.x-x),math.abs(e.y-y))<=3
+                and not slot_immune(e.slot) then slots[#slots+1]=e.slot end
+        end
+        return slots
+    end
+    -- a) Ausweichen ohne Kampf (bis N Aktionen ohne Fortschritt; Pendeln auf demselben Feld zaehlt als festgefahren).
+    -- Ein stillstehender Gegner allein ist kein Grund zum Kampf (Serie 3: 87x Stufe b wegen "steht_still").
+    if not esc and not forced and pr.since<N then
+        state.dodge_at=state.dodge_at or {}
+        state.dodge_sig=state.dodge_sig or {}
+        local tk=key(x,y)
+        local sig={}
+        for _,e in ipairs(w.list) do if e.flags%128<64 then sig[#sig+1]=e.slot..':'..e.x..':'..e.y..':'..e.f end end
+        sig=table.concat(sig,',')
+        local stuck=state.dodge_sig[tk]==sig or (state.dodge_at[tk] or 0)>=P('PER_TILE')
+        if not stuck then
+            pr.since=pr.since+1
+            state.dodge_at[tk]=(state.dodge_at[tk] or 0)+1
+            state.dodge_sig[tk]=sig
+            set_mode('a','ausweichen')
+            return choose(best.name,planned.contact==1 and 'kontakt' or 'besser',best)
+        end
+        pr.since=math.max(pr.since+1,N)
+    end
+    -- Nur eine bessere Lage, kein Kampf voraus: nicht weiter eskalieren.
+    if planned.contact==0 then return nil,planned_safe end
+    pr.since=pr.since+1
+    -- a2) Umweg: Kante zum Gegner kurz sperren, damit die Wegsuche aussen herum fuehrt.
+    if not esc and not forced and pr.since<N+CFG.DODGE_VM_DETOUR and best.contact==0 then
+        state.soft_blocked[edgekey(x,y,dir)]=state.framecount+CFG.SOFT_BLOCK_FRAMES
+        set_mode('a2','umweg')
+        return choose(best.name,'umweg',best)
+    end
+    -- a3) Geduld: der Gegner versperrt den Weg nicht -> sicher warten (sonst sicher ausweichen), bis er weiterzieht.
+    if not esc and not forced and pr.since<CFG.DODGE_VM_PATIENCE*N and best.contact==0 then
+        set_mode('a3','geduld')
+        local wt=by and by.wait
+        if wt and wt.contact==0 and not wt.unsure then return choose('wait','geduld',wt) end
+        return choose(best.name,'geduld',best)
+    end
+    -- b) Von hinten angreifen (Erstschlag 7F; nach N Versuchen, wenn eingekesselt oder bei stillstehendem Gegner auch 3F).
+    pr.b=pr.b or 0
+    if CFG.FIRST_STRIKE and not forced and pr.b<2*N then
+        pr.b=pr.b+1
+        set_mode('b',blocking and 'versperrt' or unavoidable and 'unvermeidbar' or 'geduld_aus')
+        local slots=blockers()
+        if #slots>0 then
+            local acc={['7F']=true}
+            local name,hb=engage(slots,'im_weg',acc)
+            if not name and (pr.b>=N or unavoidable or still) then
+                acc={['7F']=true,['3F']=true}
+                name,hb=engage(slots,'im_weg',acc)
+            end
+            if name then commit(hb,acc);return name~=dir.name and name or nil,ENG end
+        end
+        -- Noch kein Anlauf moeglich, Ausweichen geht aber: ausweichen und neu versuchen (nicht bei stillstehendem
+        -- Gegner, der den Weg versperrt - Zyklop in der Tuer: dann gleich Stufe c).
+        if not unavoidable and not (blocking and still) and pr.b<N and best.contact==0 then
+            fsx.vm_safety=(fsx.vm_safety or 0)+1
+            return choose(best.name,'sicherheit',best)
+        end
+    end
+    -- c) Kaempfen: guenstigste Kontaktklasse waehlen (hoechstens N Umweg-/Warteschritte), sonst hineinlaufen.
+    if forced and planned.contact==1 and (state.vm_forced_waits or 0)<CFG.DODGE_VM_FORCED_WAITS then
+        local wt=by and by.wait
+        if wt and wt.contact==0 and not wt.unsure then
+            state.vm_forced_waits=(state.vm_forced_waits or 0)+1
+            set_mode('cw','warten_nach_schleife')
+            return choose('wait','schleife_warten',wt)
+        end
+    end
+    set_mode('c',unavoidable and 'unvermeidbar' or 'aufgeben')
+    fsx.vm_stuck=(fsx.vm_stuck or 0)+1
+    state.vm_last.why='kampf'
+    if better and pr.c<N then
+        pr.c=pr.c+1
+        return choose(best.name,'kampf_klasse',best,ENG)
+    end
+    return nil,ENG
+end
+local function dodge_decide(x,y,dir,goal,gx,gy)
+    local mm=state.motion
+    local deep=deep_mode() and CFG.DEEP_DODGE or {}
+    local function P(k) if deep[k]~=nil then return deep[k] end return CFG['DODGE_'..k] end
+    local vm_on=CFG.DODGE_VM and evm~=nil
+    if not CFG.DODGE or (not mm and not vm_on) or TESTRAUM or (state.dodges or 0)>=(vm_on and CFG.DODGE_VM_LIMIT or P('LIMIT')) then return nil end
+    if state.dodge_pause_until and state.actions<state.dodge_pause_until then return nil end
+    local tx,ty=stairs()
+    if x+dir.dx==tx and y+dir.dy==ty then return nil end -- Treppe beendet die Etage
+    if vm_on then
+        local alt,safe=dodge_vm(x,y,dir,goal,gx,gy,P)
+        if alt~='fallback' then return alt,safe end
+        if not mm then return nil end
+    end
+    local enemies,near={},false
+    local ph=state.phase
+    -- Nur Gegner, die in DODGE_H Zuegen heran koennen: sonst <= DODGE_H+2, Zwei-Schritt-Muster <= DODGE_RANGE.
+    local FAST={[0x0C]=true,[0x14]=true,[0x15]=true,[0x1D]=true,[0x27]=true,[0x1B]=true}
+    for i=8,39 do
+        if r(0x0622+i)==0x00 then
+            local ex,ey=r(0x06BA+i),r(0x06E2+i)
+            local c=math.max(math.abs(ex-x),math.abs(ey-y))
+            local reach=FAST[r(0x070A+i)] and P('RANGE') or math.min(P('RANGE'),P('H')+2)
+            if in_map_region(ex,ey) and c<=reach then
+                enemies[#enemies+1]={slot=i,x=ex,y=ey,face=r(0x0692+i),pattern=r(0x070A+i),timer=r(0x1E3C6+i),
+                    wide=math.floor(r(0x1E216+i)/2)%2==1,
+                    active=(ph and ph.seen and ph.seen[i] and (ph.since[i] or 99)<=3) or false,
+                    want=goal.kind=='hunt' and goal.slot==i}
+                if c<=P('TRIGGER') then near=true end
+            end
+        end
+    end
+    if not near then return nil end
+    local field=goal_field(goal.x or gx,goal.y or gy)
+    local opts={x=x,y=y,face=r(0x0692),enemies=enemies,H=P('H'),
+        can=function(ax,ay,bx,by) return not (bx==tx and by==ty) and field_open(ax,ay,bx,by,false) end,
+        epass=function(ax,ay,bx,by) return field_open(ax,ay,bx,by,false) end,
+        dist=function(ax,ay) return field[key(ax,ay)] end,
+        want=function(e) return e.want end,
+        cost=P('COST'),bad_w=P('BAD_W'),want_cost=P('WANT_COST'),
+        progress_w=P('PROGRESS_W'),wait_cost=P('WAIT_COST')}
+    local ok,best,by=pcall(mm.plan,opts)
+    if not ok then
+        if not state.dodge_error then state.dodge_error=true;record_event('dodge_error',tostring(best):sub(1,120)) end
+        return nil
+    end
+    local planned=by and by[dir.name]
+    if not best or not planned then return nil end
+    local slots={}
+    for _,e in ipairs(enemies) do slots[#slots+1]=string.format('%d:%02X',e.slot,e.pattern) end
+    if best.name~=dir.name and planned.contact>=P('MIN_RISK') and planned.score-best.score>=P('MARGIN') then
+        state.dodge_at=state.dodge_at or {}
+        state.dodge_sig=state.dodge_sig or {}
+        local tk=key(x,y)
+        -- 02.12. [DE Session 180637]: Rueckzug vor fast reglosem Gegner (0F) pendelte, der Schleifenschutz
+        -- hielt an. Gleiche Gegnerlage wie beim letzten Ausweichen hier -> Ausweichen bringt nichts, weitergehen.
+        local sig={}
+        for _,e in ipairs(enemies) do sig[#sig+1]=e.slot..':'..e.x..':'..e.y..':'..e.face end
+        sig=table.concat(sig,',')
+        if state.dodge_sig[tk]==sig then return nil end
+        if (state.dodge_at[tk] or 0)>=P('PER_TILE') then return nil end
+        -- Fortschritt: Bestabstand zum Ziel je Ziel; ohne Verbesserung nur DODGE_NO_PROGRESS Ausweichschritte.
+        local gk=(goal.kind or '?')..':'..tostring(goal.x or gx)..','..tostring(goal.y or gy)
+        local dnow=field[key(x,y)] or math.huge
+        local pr=state.dodge_progress
+        if not pr or pr.goal~=gk then pr={goal=gk,best=dnow,since=0};state.dodge_progress=pr end
+        if dnow<pr.best then pr.best=dnow;pr.since=0 end
+        if pr.since>=P('NO_PROGRESS') then return nil end
+        pr.since=pr.since+1
+        state.dodge_at[tk]=(state.dodge_at[tk] or 0)+1
+        state.dodge_sig[tk]=sig
+        state.dodges=(state.dodges or 0)+1
+        record_event('dodge',string.format('goal=%s;from=%s;to=%s;risk=%.2f>%.2f;score=%.2f>%.2f;enemies=%s',
+            goal.kind,dir.name,best.name,planned.contact,best.contact,planned.score,best.score,table.concat(slots,',')))
+        return best.name
+    end
+    -- Hohe Gefahr ohne bessere Wahl: protokollieren (Auswertung), je Etage begrenzt.
+    if planned.contact>=0.30 and (state.dodge_keep or 0)<20 then
+        state.dodge_keep=(state.dodge_keep or 0)+1
+        record_event('dodge_keep',string.format('goal=%s;dir=%s;risk=%.2f;score=%.2f;enemies=%s',
+            goal.kind,dir.name,planned.contact,planned.score,table.concat(slots,',')))
+    end
+    return nil
 end
 local cleaned=false
 local function cleanup(reason)
@@ -3539,8 +5037,30 @@ if not ready() then
 end
 assert(ready(), 'Keine voll geladene Ahnenhoehlen-Etage erkannt: bitte im Dungeon starten.')
 old_sig=signature()
-assert(await_map_ready('Skriptstart',CFG.INIT_WAIT_FRAMES),
-    'Kartenraster beim Skriptstart ungueltig oder noch nicht bereit.')
+-- 06.12. [Nutzer, Start F2 Etage 99: "Kartenraster ungueltig", 3759/8064 bekannte Bytes]: der Bossraum auf Etage 99
+-- ist keine normale Hoehlenkarte - die Kachelpruefung passt dort nicht. Fuer den Endkampf genuegt: kein Kampf, Feld-
+-- steuerung frei, Position BOSS_SETTLE_FRAMES Bilder lang unveraendert.
+local boss_floor=CFG.BOSS_LOGIC and IPF.boss_room()
+local function boss_field_ready(reason)
+    local stable,lx,ly=0,nil,nil
+    for _=1,CFG.INIT_WAIT_FRAMES do
+        frame({})
+        if battle() then return false end
+        local x,y=pos()
+        if not field_input_blocked() and x==lx and y==ly then stable=stable+1 else stable=0 end
+        lx,ly=x,y
+        if stable>=30 then return true end
+    end
+    log('STOP: Feld nach '..CFG.INIT_WAIT_FRAMES..' Bildern nicht bereit ('..reason..')')
+    return false
+end
+if boss_floor then
+    log('Etage '..r(0x1E696)..': Bossraum - Kartenpruefung entfaellt, warte nur auf freie Feldsteuerung.')
+    assert(boss_field_ready('Skriptstart Bossraum'),'Endkampf gestoppt: Feldsteuerung im Bossraum nicht bereit.')
+else
+    assert(await_map_ready('Skriptstart',CFG.INIT_WAIT_FRAMES),
+        'Kartenraster beim Skriptstart ungueltig oder noch nicht bereit.')
+end
 scan_doors()
 scan_bounds()
 if CFG.TARGET_FLOOR_IS_ABSOLUTE then
@@ -3558,6 +5078,9 @@ end
 state.floor_raw_seen=r(0x1E696);state.floor_counted_frame=state.framecount
 record_start()
 record_floor('script_start')
+pcall(checklist_report) -- 02.12.: Tiefenmodus auch ab Speicherstand mit kompletter Ausruestung sofort
+-- 02.12. Einstellungen dieses Laufs (Vergleich der Messreihen in etagen_statistik).
+record_event('settings',string.format('label=%s;%s',(USER_SETTINGS.label:gsub('[;,=]',' ')),table.concat(USER_SETTINGS.applied,';')))
 local monitor_ok,monitor_error=pcall(monitor.tick,true)
 if not monitor_ok then
     monitor_failed=true
@@ -3569,9 +5092,212 @@ state.spawned_on_stairs=(x0==gx0 and y0==gy0)
 local last_open_mask=r(0x1E733)
 log(string.format('Start (%d,%d), Treppe (%d,%d); RAM-Treppe wird bei jedem Schritt neu gelesen.',x0,y0,gx0,gy0))
 
+local function boss_save(raw)
+    -- Etage fertig laden lassen (Ueberblendung/Dialog), hoechstens BOSS_SAVE_WAIT Bilder.
+    for _=1,300 do if not field_input_blocked() or battle() then break end;frame({}) end
+    idle(30)
+    local path=CFG.BOSS_SAVE_PREFIX..raw..'_'..os.date('%Y%m%d_%H%M%S')..'.State'
+    local ok=pcall(savestate.save,path)
+    local check=ok and io.open(path,'rb')
+    if check then check:close() end
+    state.boss_saved[raw]=true
+    record_event('boss_save',string.format('etage=%d;ok=%d;datei=%s',raw,check and 1 or 0,path:match('[^\\]+$') or path))
+    log((check and 'Endkampf-Speicherstand angelegt: ' or 'Endkampf-Speicherstand FEHLGESCHLAGEN: ')..path)
+end
+state.boss_saved={}
+-- 06.12. [Nutzer]: Endkampf-Uebung ab dem Speicherstand Etage 99 (Serie mit 1 Lauf).
+-- 1. Fluchheiler auf getragene Todeswaffen (healing: ab Etage 99 freigegeben), 2. Optimal + Boss-Waffe/-Stein
+-- (accessory_plan -> lufia_boss.plan_member), 3. Reste ans Kapselmonster, 4. BOSS_WALK_STEPS Felder hoch,
+-- 5. Dialog mit A nach festen Wartezeiten (vor jedem A pruefen, ob der Kampf schon laeuft), 6. Kampf mit
+-- Schadenszaehler, 7. Laufende mit Zusammenfassung.
+local function boss_word(a) return r(a)+256*r(a+1) end
+local function boss_meter_start()
+    if not boss_module then return end
+    -- Zorn-Abzug -> passende IP der getragenen Teile (Kosten); nur schadende Klassen zaehlen als Schadensquelle.
+    local function damaging(id,cost)
+        local items=item_records()
+        local p=0x0BAD+id*0xBE
+        local known=false
+        for j=0,5 do
+            local it=items and items[boss_word(p+0x66+2*j)%0x200]
+            local info=it and it.ip and it.ip~=0 and item_data_module.IP[it.ip]
+            if info and info.cost==cost then
+                known=true
+                if boss_module.damaging_class(info.class) then return true end
+            end
+        end
+        if known then return false end
+        return nil
+    end
+    local meter=boss_module.new_meter({rounds=3,damaging=damaging})
+    state.boss_meter=meter
+    state.boss_meter_tick=function()
+        if not battle() or not state.battle_control then return end
+        local enemies={}
+        for i=0,5 do
+            local p=boss_word(0x0A6E+2*i)
+            if p>=0x0BAD and p<=0x1C00 and r(p+0x50)==boss_module.SPECIES then
+                enemies[#enemies+1]={slot=i,hp=boss_word(p+0x11),max_hp=boss_word(p+0x25)}
+            end
+        end
+        if #enemies==0 then return end
+        local party={}
+        for i=0,math.min(r(0x0A7A),4)-1 do
+            local id=r(0x0A7B+i);local p=boss_word(0x0A80+2*i)
+            if id<=6 and p==0x0BAD+id*0xBE then party[id]={ip=r(p+0xBC),mp=boss_word(p+0x13)} end
+        end
+        for _,hit in ipairs(meter.tick(state.framecount,state.battle_control.round(),enemies,party)) do
+            state.boss_report(hit)
+        end
+    end
+    state.boss_report=function(hit)
+        do
+            local who=hit.id and (boss_module.NAMES[hit.id] or tostring(hit.id)) or '?'
+            record_event('boss_damage',string.format('runde=%d;wer=%s;art=%s;kosten=%d;schaden=%d;kp=%d',
+                hit.round,who,hit.kind,hit.cost,hit.dmg,hit.hp))
+            log(string.format('ENDKAMPF Runde %d: %s (%s) %d Schaden -> Meister %d KP',hit.round,who,hit.kind,hit.dmg,hit.hp))
+        end
+    end
+end
+local function boss_tap(n)
+    for _=1,3 do frame({A=true}) end
+    idle(n or 6)
+end
+local function boss_run()
+    state.boss_mode=true
+    state.last='ENDKAMPF: Vorbereitung'
+    record_event('boss_start','etage='..r(0x1E696))
+    log('ENDKAMPF: Vorbereitung auf Etage '..r(0x1E696)..' (Fluchheiler, Ausruestung, Kapselmonster).')
+    if field_input_blocked() and await_field_control('Endkampf-Start')~='ready' then
+        error('Endkampf gestoppt: Feldsteuerung nicht bereit.')
+    end
+    pcall(item_records)
+    -- 1. Fluchheiler
+    if state.curse_controller then
+        for _=1,4 do
+            local outcome,detail=state.curse_controller.run()
+            record_event('boss_prep','fluchheiler='..tostring(outcome)..';'..tostring(detail))
+            if outcome~='uncursed' then break end
+            assert(boss_field_ready('Nach Fluchheiler'),'Endkampf gestoppt: Karte nach Fluchheiler nicht bereit.')
+        end
+    end
+    -- 2. Optimal + Boss-Waffe/-Stein
+    if CFG.AUTO_EQUIP and equipment then
+        equipment.pending=true;equipment.accessories_disabled=false
+        local outcome,detail=equipment.run(state.floor)
+        record_event('boss_prep','ausruestung='..tostring(outcome)..';'..tostring(detail))
+        if outcome=='fault' then error('Endkampf gestoppt: Ausruestung '..tostring(detail)) end
+        if outcome=='optimized' then
+            assert(boss_field_ready('Nach Ausruestung'),'Endkampf gestoppt: Karte nach Ausruestung nicht bereit.')
+        end
+    end
+    do
+        local parts={}
+        for i=0,math.min(r(0x0A7A),4)-1 do
+            local id=r(0x0A7B+i);local p=boss_word(0x0A80+2*i)
+            parts[#parts+1]=string.format('%s:waffe=%03X,stein=%03X,ang=%d,zorn=%d',boss_module and boss_module.NAMES[id] or id,
+                boss_word(p+0x66)%0x200,boss_word(p+0x66+10)%0x200,boss_word(p+0x29),r(p+0xBC))
+        end
+        record_event('boss_equipment',table.concat(parts,'|'))
+        log('ENDKAMPF Ausruestung: '..table.concat(parts,' | '))
+    end
+    -- 3. Reste ans Kapselmonster (Futterplan aus: alles mit Wirkung sofort)
+    if state.capsule_feed and not state.capsule_feed.disabled then
+        local cf=state.capsule_feed
+        cf.settings.plan=false;cf.settings.max_feeds=60
+        for _=1,8 do
+            cf.checked_battles=nil
+            local outcome,detail=cf.run()
+            record_event('boss_prep','kapsel='..tostring(outcome)..';'..tostring(detail))
+            if outcome=='fed' or outcome=='peeked' or outcome=='fault' then
+                assert(boss_field_ready('Nach Kapselmenue'),'Endkampf gestoppt: Karte nach Kapselmenue nicht bereit.')
+            end
+            if outcome~='fed' then break end
+        end
+    end
+    -- 4. Hoch laufen, bis der Dialog beginnt (oder BOSS_WALK_STEPS Felder)
+    state.last='ENDKAMPF: Laufen'
+    local _,y0=pos()
+    local steps,frames=0,0
+    local limit=CFG.BOSS_WALK_STEPS*40+120
+    local last_y=y0
+    while steps<CFG.BOSS_WALK_STEPS and frames<limit do
+        if battle() or field_input_blocked() then break end
+        frame({Up=true});frames=frames+1
+        local _,y=pos()
+        if y~=last_y then
+            if y<last_y then steps=steps+1 end
+            last_y=y
+        end
+    end
+    idle(2)
+    record_event('boss_walk',string.format('schritte=%d;bilder=%d;y=%d>%d;dialog=%d',steps,frames,y0,last_y,field_input_blocked() and 1 or 0))
+    log(string.format('ENDKAMPF: %d Felder hoch gelaufen (y %d -> %d).',steps,y0,last_y))
+    if steps<CFG.BOSS_WALK_STEPS and not field_input_blocked() and not battle() then
+        error(string.format('Endkampf gestoppt: nur %d von %d Feldern gelaufen, kein Dialog.',steps,CFG.BOSS_WALK_STEPS))
+    end
+    -- 5. Dialog
+    state.last='ENDKAMPF: Dialog'
+    local presses=0
+    for _,wait in ipairs(CFG.BOSS_DIALOG) do
+        for _=1,wait do if battle() then break end;frame({}) end
+        if battle() then break end
+        boss_tap();presses=presses+1
+    end
+    for _=1,CFG.BOSS_DIALOG_EXTRA do
+        for _=1,60 do if battle() then break end;frame({}) end
+        if battle() then break end
+        boss_tap();presses=presses+1
+    end
+    for _=1,600 do if battle() then break end;frame({}) end
+    record_event('boss_dialog','a='..presses..';kampf='..(battle() and 1 or 0))
+    if not battle() then error('Endkampf gestoppt: Kampf hat nach dem Dialog nicht begonnen ('..presses..'x A).') end
+    -- 6. Kampf
+    log('ENDKAMPF: Kampf beginnt ('..presses..'x A im Dialog).')
+    boss_meter_start()
+    remember_encounter();resolve_battle()
+    state.boss_meter_tick=nil
+    if state.boss_meter and state.boss_report then
+        for _,hit in ipairs(state.boss_meter.flush()) do state.boss_report(hit) end
+    end
+    -- 7. Zusammenfassung
+    local m=state.boss_meter
+    local text='keine Zaehlung'
+    if m then
+        local sum=m.summary()
+        record_event('boss_summary',sum)
+        log('ENDKAMPF Zusammenfassung: '..sum)
+        local after=m.after_rounds()
+        text=string.format('%s, %d Schaden, nach 3 Runden %s KP',m.killed and 'Sieg (Meister besiegt)' or m.fled and 'nicht geschafft, Boss geflohen' or 'Ende',
+            m.total,tostring(after or '?'))
+    end
+    state.boss_done=true
+    pcall(monitor.mark,'Endkampf beendet')
+    error('Endkampf beendet: '..text)
+end
 while state.actions < CFG.MAX_ACTIONS
     and (state.floor<CFG.TARGET_FLOOR or CFG.LOOT_TARGET_FLOOR and state.floor==CFG.TARGET_FLOOR) do
     if state.manual_pause then frame({}) end -- re-observe after manual takeover
+    -- 07.12. Bossraum (Karte F1, Etage 99) statt RAM 99 [Lauf 091723: RAM 99 schon auf der normalen Etage 98, Lauf
+    -- endete dort vor der Treppe]. Beim Start im Bossraum wartet der Skriptstart; nach der Treppe von Etage 98 hier
+    -- auf freie Feldsteuerung warten, Speicherstand 99 anlegen und direkt kaempfen [Nutzer: als waere der Lauf
+    -- weitergegangen].
+    if IPF.boss_room() and not battle() then
+        if not boss_floor then
+            assert(boss_field_ready('Ankunft im Bossraum'),'Endkampf gestoppt: Feldsteuerung im Bossraum nicht bereit.')
+            if CFG.BOSS_SAVE and state.floor>=2 and not state.boss_saved[99] then boss_save(99) end
+        end
+        if not CFG.BOSS_LOGIC then
+            if state.floor==1 then error('Bosslogik fehlt noch - Start auf Etage 99 beendet die Serie.') end
+            pcall(monitor.mark,'Endetage erreicht')
+            error('Endetage erreicht - Speicherstand fuer den Endkampf angelegt, naechster Lauf.')
+        end
+        boss_run()
+    end
+    if CFG.BOSS_SAVE and state.floor>=2 and not battle() and not IPF.boss_room() then
+        local fl=IPF.floor()
+        if fl>=CFG.BOSS_SAVE_FROM and fl<CFG.BOSS_SAVE_FLOOR and not state.boss_saved[fl] then boss_save(fl) end
+    end
     if battle() then remember_encounter();resolve_battle() end
     if field_input_blocked() then
         local resumed=await_field_control('Dialog/Menue/Laden')
@@ -3588,6 +5314,30 @@ while state.actions < CFG.MAX_ACTIONS
         last_open_mask=r(0x1E733)
     end
     local x,y=pos();local gx,gy=stairs()
+    -- 03.12. [Nutzer, Lauf 105010 Etage 8: >4600 Schritte im Kreis vor der Treppe; Lauf 231739 Etage 7]:
+    -- Fortschritts-Waechter. Fortschritt = neues Feld dieser Etage, Kampf, Truhe, Etagenwechsel. Ohne
+    -- Fortschritt: nach STUCK_WATCH_LOOSEN Entscheidungen Ausweichen/Gegnermeidung fuer die Etage aus und
+    -- Kantensperren weg; nach STUCK_WATCH_STOP Lauf als festgelaufen beenden (naechste Episode).
+    if CFG.STUCK_WATCH and valid(x,y) then
+        local mark=state.floor..':'..state.battles..':'..r(0x1E733)
+        local sw=state.stuck_watch
+        if not sw or sw.mark~=mark then sw={mark=mark,seen={},n=0,stage=0};state.stuck_watch=sw end
+        local k=key(x,y)
+        if not sw.seen[k] then sw.seen[k]=true;sw.n=0 else sw.n=sw.n+1 end
+        if sw.stage==0 and sw.n>=CFG.STUCK_WATCH_LOOSEN then
+            sw.stage=1
+            record_event('stuck_watch','stage=loosen;n='..sw.n)
+            log('WAECHTER: kein Fortschritt - Ausweichen und Gegnermeidung fuer diese Etage aus.')
+            state.dodge_pause_until=math.huge
+            state.deadly_guard=CFG.DEADLY_GUARD_LIMIT;state.multi_guard=CFG.MULTI_GUARD_LIMIT
+            if state.hunt then state.hunt.off=true end
+            clear_soft_blocks()
+        elseif sw.stage==1 and sw.n>=CFG.STUCK_WATCH_STOP then
+            record_event('stuck_watch','stage=stop;n='..sw.n)
+            pcall(monitor.mark,'Waechter: festgelaufen')
+            error('Festgelaufen: ohne Fortschritt (Waechter); Bot angehalten.')
+        end
+    end
     if not valid(x,y) or not valid(gx,gy) then
         state.last='Uebergang: warte'
         idle(30)
@@ -3621,7 +5371,7 @@ while state.actions < CFG.MAX_ACTIONS
             state.floor=state.floor+1
             state.floor_raw_seen=r(0x1E696);state.floor_counted_frame=state.framecount
             clear_soft_blocks();state.no_path_recoveries=0;state.no_path_settles=0;state.no_path_sidesteps=0
-            state.stair_retries=0;state.last_move_attempt=nil;state.swings=0;state.deadly_guard=0;state.deadly_slot_blocks={};state.flees_floor=0
+            state.stair_retries=0;state.last_move_attempt=nil;state.swings=0;state.deadly_guard=0;state.deadly_slot_blocks={};state.multi_guard=0;state.multi_slot_blocks={};state.dodges=0;state.dodge_at={};state.dodge_sig={};state.dodge_progress=nil;state.dodge_pause_until=nil;state.vm_commit=nil;state.vm_still=nil;state.engage_ban=nil;state.vm_force_c_until=nil;state.vm_forced_waits=0;state.vm_dodge_at=nil;state.vm_guard_skips=0;state.dodge_keep=0;state.flees_floor=0
             scan_doors()
             scan_bounds()
             record_floor('header_change')
@@ -3674,7 +5424,7 @@ while state.actions < CFG.MAX_ACTIONS
                     local _,_,low=party_hp()
                     if low>=CFG.HEAL_CRITICAL_THRESHOLD then
                         local hpath=route(x,y,hx,hy)
-                        defer_to_tile=hpath~=nil and #hpath<=CFG.HEAL_TILE_MAX_STEPS
+                        defer_to_tile=hpath~=nil and #hpath<=CFG.HEAL_TILE_MAX_STEPS and (heal_tile_risk_ok(hpath,x,y))
                     end
                 end
             end
@@ -3901,7 +5651,13 @@ while state.actions < CFG.MAX_ACTIONS
                 local need=heal_tile_needed()
                 if need then
                     local hpath=route(x,y,hx,hy)
-                    if hpath and #hpath>0 and #hpath<=CFG.HEAL_TILE_MAX_STEPS then
+                    local risk_ok,risk_why=true,nil
+                    if hpath and #hpath>0 then risk_ok,risk_why=heal_tile_risk_ok(hpath,x,y) end
+                    if not risk_ok and state.heal_tile_skip_logged~=key..':'..tostring(risk_why) then
+                        state.heal_tile_skip_logged=key..':'..tostring(risk_why)
+                        record_event('heal_tile_skipped',string.format('x=%d;y=%d;why=%s;floor=%d',hx,hy,tostring(risk_why),r(0x1E696)))
+                    end
+                    if risk_ok and hpath and #hpath>0 and #hpath<=CFG.HEAL_TILE_MAX_STEPS then
                         heal_choice={x=hx,y=hy,key=key,reason=need}
                         path=hpath
                         state.heal_tile_hp_before=(party_hp())
@@ -3941,6 +5697,21 @@ while state.actions < CFG.MAX_ACTIONS
             local ranks
             loot_choice,ranks=timed('truhen_wahl',loot_module.choose,o,analysis,state.loot,loot_values)
             state.loot.ranks=ranks
+            -- 02.12. Schatzraum einmal je Etage protokollieren (Rechteck, Truhen, davon gemieden).
+            do
+                local rooms=state.loot.treasure_rooms
+                local fk=old_sig..':'..state.floor
+                if rooms and #rooms>0 and state.treasure_logged~=fk then
+                    state.treasure_logged=fk
+                    local parts,skipped={},0
+                    for _,b in ipairs(rooms) do parts[#parts+1]=string.format('%d-%d/%d-%d:%d',b.x1,b.x2,b.y1,b.y2,b.n) end
+                    for _,w in pairs(state.loot.why or {}) do if w=='treasure_room' then skipped=skipped+1 end end
+                    local sx1,sy1=stairs()
+                    record_event('treasure_room',string.format('rooms=%s;skipped=%d;stairs_inside=%d',table.concat(parts,','),
+                        skipped,in_boxes(rooms,sx1,sy1) and 1 or 0))
+                    log('SCHATZRAUM erkannt ('..table.concat(parts,',')..'): nur Unverzichtbares holen, sonst meiden.')
+                end
+            end
             if TESTRAUM then loot_choice=nil end
             state.loot.last_chests=o.chests;state.loot.last_floor=state.floor
             phase_update()
@@ -4095,7 +5866,7 @@ while state.actions < CFG.MAX_ACTIONS
                 state.floor=state.floor+1
                 state.floor_raw_seen=r(0x1E696);state.floor_counted_frame=state.framecount
                 clear_soft_blocks();state.no_path_recoveries=0;state.no_path_settles=0;state.no_path_sidesteps=0
-                state.stair_retries=0;state.last_move_attempt=nil;state.swings=0;state.deadly_guard=0;state.deadly_slot_blocks={};state.flees_floor=0
+                state.stair_retries=0;state.last_move_attempt=nil;state.swings=0;state.deadly_guard=0;state.deadly_slot_blocks={};state.multi_guard=0;state.multi_slot_blocks={};state.dodges=0;state.dodge_at={};state.dodge_sig={};state.dodge_progress=nil;state.dodge_pause_until=nil;state.vm_commit=nil;state.vm_still=nil;state.engage_ban=nil;state.vm_force_c_until=nil;state.vm_forced_waits=0;state.vm_dodge_at=nil;state.vm_guard_skips=0;state.dodge_keep=0;state.flees_floor=0
                 old_sig=ns
                 state.blocked={};state.edgefails={};state.danger_edges={};state.safety_mode=2;state.attack_repeat={};state.failures=0;state.last_move_from=nil;state.last_plan_safety=nil
                 scan_doors()
@@ -4158,6 +5929,14 @@ while state.actions < CFG.MAX_ACTIONS
                 or {kind='stairs',x=gx,y=gy,unknown20=state.last_plan_unknown,safety=state.safety_mode}
             local context=old_sig..':'..state.floor..':'..r(0x1E696)..':'..r(0x1E733)
                 ..':'..state.battles..':'..state.input_epoch
+            local pr_vm=state.dodge_progress
+            local vm_busy=CFG.DODGE_VM and evm~=nil and pr_vm~=nil and (pr_vm.since or 0)>0
+                and (pr_vm.b or 0)<2*CFG.DODGE_VM_NO_PROGRESS
+                and (pr_vm.since or 0)<(CFG.DODGE_VM_PATIENCE+3)*CFG.DODGE_VM_NO_PROGRESS
+                and state.vm_dodge_at~=nil and state.actions-state.vm_dodge_at<=CFG.DODGE_VM_GUARD_GAP
+                and not (state.vm_force_c_until and state.actions<state.vm_force_c_until)
+                and (state.vm_guard_skips or 0)<CFG.DODGE_VM_GUARD_SKIPS_MAX
+            if vm_busy then state.navigation.reset(context);state.vm_guard_skips=(state.vm_guard_skips or 0)+1 end
             local guarded_goal,guarded_path,signal=timed('navigation',state.navigation.plan,x,y,context,goal,path,
                 function(g)
                     if g.kind=='stairs' then return g.x==gx and g.y==gy end
@@ -4178,12 +5957,33 @@ while state.actions < CFG.MAX_ACTIONS
                     goal.kind,tostring(goal.index or 'stairs'))
                 record_event('navigation_'..signal.kind,details)
                 if goal.kind=='hunt' and state.hunt then
-                    state.hunt.off=true;record_event('hunt_paused','navigation_'..signal.kind)
+                    -- 05.12. [Nutzer, Paraklotz auf 58 liegen gelassen]: nur kurz pausieren, dann weiterjagen
+                    -- (nach HUNT_PAUSES_MAX Pausen fuer die Etage aus).
+                    local h=state.hunt
+                    h.pauses=(h.pauses or 0)+1
+                    if h.pauses>=CFG.HUNT_PAUSES_MAX then h.off=true
+                    else h.off_until=state.actions+CFG.HUNT_PAUSE_AFTER_LOOP end
+                    record_event('hunt_paused',string.format('navigation_%s;n=%d;off=%d',signal.kind,h.pauses,h.off and 1 or 0))
                 end
                 if signal.kind=='exhausted' then
                     pcall(monitor.mark,'Navigation Schleife')
                     error('Bewegungsschleife trotz begrenzter Erholung; Bot kontrolliert angehalten.')
                 elseif signal.kind=='recovery' then log('SCHLEIFENSCHUTZ '..details) end
+                -- 02.12. Pendeln erkannt: Ausweichen nach Vorhersage eine Weile aussetzen.
+                -- 05.12.: nicht bei aktiver VM - deren Stufen a/b/c loesen das Pendeln selbst (sonst liefe Maxim
+                -- 30 Aktionen blind in Gegner).
+                if not (CFG.DODGE_VM and evm~=nil) then
+                    state.dodge_pause_until=state.actions+CFG.DODGE_PAUSE_AFTER_LOOP
+                else
+                    -- Serie 05.12. #2: Pendeln mit VM -> Anlauf vergessen, Gegner sperren, Stufe c erzwingen;
+                    -- beim zweiten Versuch wie frueher Ausweichen ganz aussetzen (sicherer Ausweg vor dem Abbruch).
+                    local cm=state.vm_commit
+                    if cm then state.engage_ban=state.engage_ban or {};state.engage_ban[cm.slot]=state.actions+CFG.DODGE_VM_ENGAGE_BAN end
+                    state.vm_commit=nil
+                    state.vm_force_c_until=state.actions+CFG.DODGE_VM_FORCE_C
+                    state.vm_forced_waits=0
+                    if (signal.recoveries or 0)>=2 then state.dodge_pause_until=state.actions+CFG.DODGE_PAUSE_AFTER_LOOP end
+                end
             end
             goal,path=guarded_goal,guarded_path
             if goal.kind=='chest' then
@@ -4202,9 +6002,31 @@ while state.actions < CFG.MAX_ACTIONS
                 log(string.format('Pos=(%d,%d) Ziel=%s(%d,%d) Pfad=%d | %s -> %02X',
                   x,y,target_label,goal.x,goal.y,#path,dir.name,tile(x+dir.dx,y+dir.dy) or 0))
             end
+            -- 02.12. [Nutzer]: Bewegungsmuster vorhersagen - ausweichen bzw. von hinten anlaufen (CFG.DODGE).
+            local vm_safe=false   -- 05.12. VM: gewaehlter Schritt ohne vorhergesagten Kampf ('engage': Kontakt geplant)
+            -- 05.12. [Nutzer]: Toedlich-/Zwei-Trupp-Wache sind bei aktiver VM Altlasten (CFG.VM_REPLACES_GUARDS).
+            local vm_guards_off=CFG.VM_REPLACES_GUARDS and CFG.DODGE and CFG.DODGE_VM and evm~=nil and not TESTRAUM
+            do
+                -- 05.12. Gegner-VM nur beobachtend (CFG.EVM_LOG); Fehler duerfen den Lauf nie stoeren.
+                if evm and CFG.EVM_LOG then local okv,errv=pcall(timed,'evm',evm_observe,x,y);if not okv then log('Gegner-VM: '..tostring(errv)) end end
+                local alt
+                alt,vm_safe=dodge_decide(x,y,dir,goal,gx,gy)
+                if alt=='wait' then
+                    state.actions=state.actions+1
+                    swing_once()
+                    if battle() then
+                        record_event('dodge_contact','wait')
+                        resolve_battle();ensure_not_dead('Kampfende');state.failures=0
+                    end
+                    goto next_decision
+                elseif alt and DIR_BY_NAME[alt] then
+                    dir=DIR_BY_NAME[alt]
+                    if CFG.LOG_EVERY_ACTION then log('AUSWEICHEN nach Vorhersage: '..alt) end
+                end
+            end
             -- 22.11. Toedlicher Trupp neben dem naechsten Feld: nicht hineinlaufen (ausser bei Jagd,
             -- die gefaehrliche Trupps ohnehin auslaesst).
-            if CFG.DEADLY_GUARD and goal.kind~='hunt' and state.enemy_danger
+            if CFG.DEADLY_GUARD and goal.kind~='hunt' and state.enemy_danger and not vm_safe and not vm_guards_off
                 and (state.deadly_guard or 0)<CFG.DEADLY_GUARD_LIMIT then
                 local nx,ny=x+dir.dx,y+dir.dy
                 local hit,hloss,hx,hy
@@ -4241,6 +6063,33 @@ while state.actions < CFG.MAX_ACTIONS
                     end
                     if battle() then
                         record_event('deadly_contact','slot='..hit)
+                        resolve_battle();ensure_not_dead('Kampfende');state.failures=0
+                    end
+                    goto next_decision
+                end
+            end
+            -- 02.12. [Nutzer]: nie zwei Trupps auf einmal (CFG.MULTI_GUARD). Nicht beim Schritt auf die Treppe.
+            if CFG.MULTI_GUARD and (state.multi_guard or 0)<CFG.MULTI_GUARD_LIMIT and not vm_safe and not vm_guards_off then
+                local nx,ny=x+dir.dx,y+dir.dy
+                local tx,ty=stairs()
+                local a,b=nil,nil
+                if not (nx==tx and ny==ty) then a,b=two_groups_at(nx,ny,CFG.MULTI_GUARD_RANGE) end
+                state.multi_slot_blocks=state.multi_slot_blocks or {}
+                if a and (state.multi_slot_blocks[a.slot] or 0)<CFG.MULTI_GUARD_PER_GROUP then
+                    state.multi_guard=(state.multi_guard or 0)+1;state.actions=state.actions+1
+                    state.multi_slot_blocks[a.slot]=(state.multi_slot_blocks[a.slot] or 0)+1
+                    state.soft_blocked[edgekey(x,y,dir)]=state.framecount+CFG.SOFT_BLOCK_FRAMES
+                    -- Schwingen laesst die Trupps ziehen - nur, wenn keiner direkt neben Maxim steht.
+                    local swung=false
+                    if CFG.SWING_WAIT and not state.swing_off and not other_group_near(nil,x,y,1) then swung=(swing_once()) end
+                    record_event('multi_avoid',string.format('slot=%d;d=%d;second=%d;d2=%d;goal=%s;dir=%s;n=%d;swing_moved=%d',
+                        a.slot,a.d,b.slot,b.d,goal.kind,dir.name,state.multi_guard,swung and 1 or 0))
+                    if state.multi_guard==1 or state.multi_guard==CFG.MULTI_GUARD_LIMIT then
+                        log('ZWEI TRUPPS am naechsten Feld (Slots '..a.slot..'/'..b.slot..'): nicht hineingehen ('
+                            ..state.multi_guard..'/'..CFG.MULTI_GUARD_LIMIT..').')
+                    end
+                    if battle() then
+                        record_event('multi_contact','slot='..a.slot)
                         resolve_battle();ensure_not_dead('Kampfende');state.failures=0
                     end
                     goto next_decision
@@ -4311,7 +6160,9 @@ while state.actions < CFG.MAX_ACTIONS
             state.actions=state.actions+1
             if goal.kind=='hunt' and state.hunt then
                 state.hunt.moves=state.hunt.moves+1;state.hunt.target_moves=state.hunt.target_moves+1
-                if state.hunt.target_moves>=(goal.core and CFG.HUNT_CORE_MAX_MOVES_TARGET
+                local hx,hy=pos()
+                local close_core=goal.core and goal.x and md(hx,hy,goal.x,goal.y)<=CFG.HUNT_CORE_NEVER_GIVE_UP
+                if not close_core and state.hunt.target_moves>=(goal.core and CFG.HUNT_CORE_MAX_MOVES_TARGET
                     or goal.clear and CFG.CLEAR_HUNT_MAX_MOVES_TARGET or CFG.HUNT_MAX_MOVES_TARGET) then
                     state.hunt.given_up=state.hunt.given_up or {}
                     state.hunt.given_up[goal.slot]=true

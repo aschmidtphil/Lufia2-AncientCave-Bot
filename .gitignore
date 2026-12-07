@@ -11,6 +11,8 @@
 !/Speicherstand_testen.bat
 !/Erstschlag_Testraum_starten.bat
 !/Eingaben_aufnehmen.bat
+!/Einstellungen.bat
+!/Werkzeuge/
 !/docs/
 !/Lua Skripte/
 !/Python Skripte/
@@ -51,3 +53,6 @@
 **/*.jsonl
 **/Lufia_RAM_Lab/
 **/local_audit/
+
+# Lokale Einstellungen (von Einstellungen.bat geschrieben)
+/Lua Skripte/einstellungen.txt

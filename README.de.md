@@ -8,7 +8,7 @@
 
 [🇬🇧 English](README.md) · 🇩🇪 Deutsch
 
-![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-3fa7ff) ![Lua](https://img.shields.io/badge/Lua-5.4-2c2d72) ![BizHawk](https://img.shields.io/badge/Emulator-BizHawk-ff9f45) ![Python](https://img.shields.io/badge/Python-3.10%2B-3ccf8e) ![Beste Etage](https://img.shields.io/badge/beste%20Etage-65%20%2F%2099-f2b544)
+![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-3fa7ff) ![Lua](https://img.shields.io/badge/Lua-5.4-2c2d72) ![BizHawk](https://img.shields.io/badge/Emulator-BizHawk-ff9f45) ![Python](https://img.shields.io/badge/Python-3.10%2B-3ccf8e) ![Beste Etage ab 1](https://img.shields.io/badge/ab%20Etage%201-98%20%2F%2099-f2b544)
 
 <img src="docs/images/floor_replay_de.gif" width="820" alt="Wiedergabe einer Etage: Weg des Bots, Gegnerspuren, Truhen und Treppe, alles aus dem WRAM gelesen">
 
@@ -29,7 +29,7 @@ Dieses Projekt bringt einem Bot bei, das **selbstständig** zu tun:
 - **Er läuft auf der deutschen ROM.** Jede Adresse und jeder Menüweg wurde dort gemessen. Erkenntnisse aus der US-Decompilierung gelten als Hypothese, bis das deutsche Spiel sie bestätigt.
 - **Er lernt dazu.** Er führt ein Gedächtnis für die Gefahr und das Tempo der Gegner und protokolliert jeden Lauf für eine Reinforcement-Learning-Pipeline.
 
-> **Bester Lauf bisher: Etage 65.** Aktuelle Läufe erreichen regelmäßig Etage 45–58.
+> **Bester Lauf ab Etage 1: Etage 98.** Am 07.12.2026 kam der Bot in einem einzigen Lauf von Etage 1 bis **Etage 98**, der letzten Etage vor der Bossetage 99: 101 Kämpfe, 113 Truhen, 81 Minuten Echtzeit. Der bisher beste Lauf ab Etage 1 endete auf Etage 74 (Etagen wie im Spiel angezeigt).
 
 ## Was der Bot kann
 
@@ -42,14 +42,35 @@ Dieses Projekt bringt einem Bot bei, das **selbstständig** zu tun:
 | 🏃 **Gegnertempo** | Misst, wie viele Felder sich jede Art je Bot-Schritt bewegt. Schnelle tödliche Trupps (Ninja: 1,8 Felder je Bewegung) würden ihn ohnehin einholen, deshalb kämpft er gegen sie, statt zu fliehen. |
 | 🐾 **Kapselmonster** | Füttert überzählige Gegenstände nach der Futterregel des Spiels, gelesen aus den ROM-Tabellen. 210 von 210 Vorhersagen trafen exakt. Teures Futter hält er zurück, bis es für die Entwicklung reicht. |
 | 🛡️ **Ausrüstung und Versorgung** | „Optimal“-Ausrüstung, Ringe und Steine, Heil- und Feldzauber, Gegengift und Fluchheiler, jeder Menüschritt am RAM geprüft. |
+| 👑 **IP-Farmen und Boss-Modus** | Auf den Etagen 96–98 greift er Rostdrachen von hinten an und lässt ihre Angriffe die IP-Anzeigen füllen, vor allem Dekars. Im Bossraum legt er die Ausrüstung mit dem meisten Schaden an, füttert das Kapselmonster, wirkt Furie und zählt den Schaden je Figur und Runde, denn der Endgegner flieht nach drei Runden. |
 | 🔁 **Läufe in Folge** | Nach einer Niederlage läuft er vom Ausgang zum Eingang und startet den nächsten Lauf. Ab Etage 40 speichert er alle 10 Etagen, und jeder zweite Lauf startet vom tiefsten Stand. |
 | 📈 **RL-Datenpipeline** | Python-Episodenserver, Ereignis-Belohnungen, Laufbilanz und Wegmessung je Etage. |
 
 ## Laborbilder
 
+<p align="center"><img src="docs/images/record_run_de.png" width="880" alt="Rekordlauf von Etage 1 bis 98: Etage über der Spielzeit mit jedem Kampf, dazu Kämpfe je 10 Etagen"></p>
+
+**Rekordlauf, Etage 1 → 98.** Jeder Punkt ist ein Kampf, gefärbt nach dem Kampfbeginn. Die meisten Kämpfe beginnen frontal und normal; die grünen Erstschläge stammen aus Angriffen von hinten. Auf Etage 95 traf der Bot zwei Rostdrachen von hinten und blockte ihre Angriffe, bis Dekars IP-Anzeige von 139 auf 255 stand. Auf Etage 98 speicherte er und beendete den Lauf, statt die Treppe zur Bossetage zu nehmen: Der Etagenzähler im RAM steht dort schon auf 99, und der Bot hielt die Etage für die Bossetage. Das ist inzwischen behoben; jetzt kämpft er nach der Treppe direkt gegen den Endgegner.
+
+<p align="center"><img src="docs/images/record_atlas_de.png" width="100%" alt="Alle Etagen des Rekordlaufs als Kachelkarten mit dem Weg des Bots, Kämpfen und Treppen"></p>
+
+**Alle Etagen des Rekordlaufs.** Jede Kachelkarte liest der Bot direkt aus dem WRAM, sobald er die Etage betritt. Die türkise Linie ist der Weg, den er tatsächlich gegangen ist, ✕ ein Kampf, ★ die Treppe. Manche Etagen sind ein einziger großer Raum, andere Labyrinthe mit vielen Türen; das letzte Bild ist Etage 98, auf der er gespeichert hat.
+
 <p align="center"><img src="docs/images/progress_de.png" width="880" alt="Tiefste Etage je Lauf mit Meilensteinen"></p>
 
-**Tiefste Etage je Lauf.** Jeder Punkt ist ein autonomer Lauf, die Linie der jeweils beste Wert. Die gestrichelten Linien zeigen, wann die wichtigsten Funktionen dazukamen.
+**Tiefste Etage je Lauf.** Blaue Punkte sind Läufe ab Etage 1, violette Rauten Läufe vom Speicherstand auf Etage 57. Die Linie ist der beste Lauf ab Etage 1. Die gestrichelten Linien zeigen, wann die wichtigsten Funktionen dazukamen.
+
+<p align="center"><img src="docs/images/deep_survival_de.png" width="880" alt="Überlebenskurve der Läufe ab Speicherstand 57 und Niederlagenquote je Etagenband"></p>
+
+**Wie weit kommen tiefe Läufe?** Von 50 Läufen ab dem Speicherstand 57 leben auf Etage 70 noch 46 %, auf Etage 80 noch 22 % und auf Etage 90 noch 16 %. Auf den Etagen 57–69 geht ein einzelner Kampf selten verloren (5 %), aber es sind viele Kämpfe. Ab Etage 90 endet fast jeder dritte Kampf mit einer Niederlage.
+
+<p align="center"><img src="docs/images/deep_series_de.png" width="880" alt="Endetage jedes Laufs in fünf Testserien"></p>
+
+**Fünf Serien, je ein Änderungspaket.** Jede Serie umfasst 10 Läufe vom selben Speicherstand. Die erste Version der Ausweichlogik (S2) blieb in Pendelbewegungen hängen. Spätere Korrekturen haben das behoben. Bei 10 Läufen je Serie schwankt der Median um etwa ±3–4 Etagen, die Serien zeigen also Tendenzen, keine Beweise.
+
+<p align="center"><img src="docs/images/contact_opening_de.png" width="880" alt="Kampfbeginn je Kontaktklasse"></p>
+
+**Der Feldkontakt entscheidet den Kampfbeginn.** Wer einen Gegner von hinten berührt, bekommt immer den Erstschlag, bei seitlichem Kontakt in der Hälfte der Fälle. Berührt ein Gegner die Gruppe von hinten, ist sie immer überrascht. Deshalb weicht der Bot Gegnern aus und versucht, einen unvermeidbaren Kampf von hinten zu beginnen.
 
 <p align="center"><img src="docs/images/enemy_danger_de.png" width="880" alt="Gefahrenkarte der Gegner"></p>
 
@@ -110,7 +131,7 @@ Eine Auswahl der Adressen, die der Bot nutzt:
 1. [BizHawk](https://tasvideos.org/BizHawk) installieren und `Lufia (Germany).sfc` laden.
 2. **In Slot 9** einen Spielstand direkt vor dem Eingang der Ahnenhöhle anlegen.
 3. **Einen einzelnen Lauf spielen:** In der Lua-Konsole von BizHawk `Lua Skripte/lufia_ahnenhoehlen_bot_v1_7_9.lua` starten. Die übrigen Module lädt es selbst.
-4. **Viele Läufe sammeln:** `RL_Datensammlung_starten.bat [Episoden]` startet den Python-Episodenserver und BizHawk mit `lufia_rl_episoden.lua`. Die Pfade zu BizHawk und ROM stehen oben in der `.bat`.
+4. **Viele Läufe sammeln:** `Werkzeuge/RL_Datensammlung_starten.bat [Episoden]` startet den Python-Episodenserver und BizHawk mit `lufia_rl_episoden.lua`. Die Pfade zu BizHawk und ROM stehen oben in der `.bat`.
 5. **Offline-Tests (ohne Emulator):**
    ```bash
    pip install -r requirements.txt
@@ -133,9 +154,11 @@ docs/ENTWICKLUNGSNOTIZEN.md  frühere interne Projektseite
 
 ## Stand und nächste Schritte
 
-- ✅ Stabile Läufe bis Etage 40–65, Läufe in Folge, Speicherstände in der Tiefe.
+- ✅ Etage 98 ab Etage 1 erreicht (07.12.2026); Läufe in Folge, Speicherstände in der Tiefe.
+- ✅ Ab Speicherstand 57: Ausweichen mit Rückenangriffen, Fluchtregeln gegen soforttod-immune Trupps, Etage 98 einmal erreicht.
 - 🔄 „Treppensprinter“-Modus ab Etage 65 oder sobald die Checkliste erfüllt ist (Dekarschwert, Heil- und Belebezauber, Kapselmonster Klasse 4).
-- 🔄 Bessere Jagd auf fliehende Gegner; Strategie für den Bosskampf ganz unten.
+- 🔄 Endkampf: Der Boss-Modus steht (Ausrüstung, Kapsel, Furie, Schadenszähler); als Nächstes folgt der erste Versuch, vom Speicherstand auf Etage 98 über die Treppe direkt in den Endkampf.
+- 🔄 Weniger Tode in Frontalkämpfen; bessere Jagd auf fliehende Gegner.
 - 🔭 Einen strategischen RL-Agenten auf den gesammelten Episoden trainieren.
 
 ## Hinweis

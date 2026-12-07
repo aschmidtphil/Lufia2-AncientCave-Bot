@@ -199,11 +199,12 @@ function M.new(cfg)
     -- 29.11. [Nutzer]: Go-Modus / Todeswaffen / Fluchheiler im Monitor hervorheben. Namen aus der DE-ROM
     -- (Itemtabelle 0xF5ED5, Zaubertabelle 0x19FAAB); Auswahl laut Checkliste in lufia_loot_values.lua.
     local GO={dekar=0x054,deadly={0x07D,0x092},sword=0x045,curse=0x02C,hydra=0x174,
-        finisher={0x066,0x067,0x06B,0x06C,0x06D,0x16E,0x174,0x17F},finisher_spell=0x20,trick=0x14,
+        finisher={0x066,0x067,0x06B,0x06C,0x06D,0x16E,0x174,0x17F,0x052,0x05B,0x05E,0x061},finisher_spell=0x20,trick=0x14,
         heal={0x1A,0x1B},revive={0x1D,0x1E}}
     local DE_NAMES={[0x054]='Dekarschwert',[0x07D]='Todesrute',[0x092]='Hackebeil',[0x045]='Todesschwert',
         [0x02C]='Fluchheiler',[0x066]='Ahnenschwert',[0x067]='Echsenex',[0x06B]='Mythenklinge',[0x06C]='Gadesklinge',
-        [0x06D]='Zenitschwert',[0x16E]='Krebsstein',[0x174]='Hydrastein',[0x17F]='Gorgonstein'}
+        [0x06D]='Zenitschwert',[0x16E]='Krebsstein',[0x174]='Hydrastein',[0x17F]='Gorgonstein',
+        [0x052]='Silberdegen',[0x05B]='Feuersaebel',[0x05E]='Nebeldegen',[0x061]='Tektoschwert'}
     local DE_SPELLS={[0x14]='Furie',[0x1A]='Staerker',[0x1B]='Champion',[0x1D]='Helfer',[0x1E]='Valor',[0x20]='Abaddon',
         [0x09]='Sturm',[0x0A]='Tornado',[0x0B]='Frostfee'}
     local GO_ITEM={}
@@ -338,6 +339,12 @@ function M.new(cfg)
         text(16,66,string.format('Laufzeit %s     Kaempfe %d     Truhen geoeffnet %d     Level (Schnitt) %s',
             clock(context.run_started and os.time()-context.run_started),context.battles or 0,opened,
             n>0 and string.format('%.0f',levels/n) or '?'),C.ink,12,'Bold')
+        -- 05.12. [Nutzer]: Serienstand direkt sichtbar ("Serie von 10, momentaner Lauf: 7/10").
+        local se=context.series
+        if se and se.ep then
+            text(W-236,66,se.total and se.total>0 and string.format('Serie: Lauf %d/%d',se.ep,se.total)
+                or string.format('Serie: Lauf %d',se.ep),C.ink,12,'Bold')
+        end
         local cw=252
         for i=1,4 do
             local x=8+(i-1)*(cw+8);local y=96

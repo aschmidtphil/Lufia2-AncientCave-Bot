@@ -152,6 +152,36 @@ class BattleLogTests(unittest.TestCase):
         self.assertIn('wiped=1', d)
         self.assertEqual(self.m.parse_memory(self.files['mem.txt'])[113].wipes, 1)
 
+    def test_wipe_detected_after_party_restored(self):
+        # 03.12.: Das Spiel setzt die Gruppe am Eingang zurueck, bevor finish() liest.
+        self.log.begin(self.lua.table_from({'floor': 75}))
+        for i in range(4):
+            self.hp(i, 0)
+        self.advance(30)
+        for i in range(4):
+            self.hp(i, 100)
+        d = self.log.finish('end')
+        self.assertIn('wiped=1', d)
+        self.assertIn('down=4', d)
+        self.assertEqual(self.m.parse_memory(self.files['mem.txt'])[113].wipes, 1)
+
+    def test_failed_flee_with_wipe_counts(self):
+        self.log.begin(self.lua.table_from({'floor': 94}))
+        for i in range(4):
+            self.hp(i, 0)
+        self.advance(30)
+        d = self.log.finish('fled')
+        self.assertIn('wiped=1', d)
+        self.assertEqual(self.m.parse_memory(self.files['mem.txt'])[113].wipes, 1)
+
+    def test_partial_knockout_is_no_wipe(self):
+        self.log.begin(self.lua.table_from({'floor': 75}))
+        for i in range(3):
+            self.hp(i, 0)
+        self.advance(30)
+        d = self.log.finish('end')
+        self.assertIn('wiped=0', d)
+
     def test_no_enemies_no_recording(self):
         put16(self.b, 0xA6E, 0)
         put16(self.b, 0xA70, 0)

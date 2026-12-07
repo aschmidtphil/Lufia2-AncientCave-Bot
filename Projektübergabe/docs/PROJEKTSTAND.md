@@ -8,6 +8,142 @@
 
 > **Übergabehinweis:** Die Abschnitte 1–12 unten bewahren den Forschungsstand vom 07.11.2026 als historische Quelle. Bei Aussagen wie „aktuell“, „noch nicht programmiert“ oder „nächster Schritt“ dort gilt **der damalige Stand**. Der heutige technische Abgleich und die weitere Planung stehen in [RL_ARCHITEKTUR.md](RL_ARCHITEKTUR.md) und den verlinkten neueren Befunden. Frühere funktionierende Versionen als Referenz erhalten; Messung, US-Decomp-Hypothese und Strategieentwurf trennen.
 
+## Änderung vom 02.12.2026 (Nachtrag 85: Einstellungsfenster, Messreihen, Bestandsaufnahme zum Aufräumen)
+
+**Einstellungsfenster [Nutzer]:**
+- `Einstellungen.bat` startet `Einstellungen.pyw` (tkinter): Name der Messreihe, Start (Etage 1 oder vorhandene Speicherstände), Anzahl Läufe, 9 Schalter mit Kurzerklärung (Truhen, Schatzräume, Jagd, Klötze, Ausweichen, Zwei-Trupp-Schutz, tödliche Trupps umgehen, Flucht, Kapsel füttern) und Tiefenmodus (aus/60/70/80).
+- „Speichern und starten“ schreibt `Lua Skripte/einstellungen.txt` und startet `RL_Datensammlung_starten.bat`. Bei einem anderen Start als Etage 1 wird `LUFIA_START_ETAGE` gesetzt.
+- Der Bot übernimmt die Datei nur im Episodenbetrieb und nur für die Schlüssel in `SETTINGS_KEYS`. Er protokolliert sie als Ereignis `settings` (label=…).
+- `etagen_statistik.py` und die Seite filtern nach Messreihe; Läufe ohne Fenster heißen „ohne Fenster“.
+
+**Bestandsaufnahme zum Aufräumen:**
+- Unbenutzt sind nur die Funktion `heuristic` und die Pfade hinter `MEASURE_TARGETS`, `LEVEL_TARGETS` und `LOW_RESOURCE_RUSH`.
+- Die übrigen 199 CFG-Schlüssel werden gelesen; die `DODGE_*`-Schlüssel über `P()`.
+- Die Größe (5000 Zeilen, davon 681 Kommentarzeilen) kommt von Funktionen, die aktiv laufen. Entschlacken heißt deshalb: nach den Messreihen Funktionen ohne Nutzen ausbauen.
+
+## Änderung vom 02.12.2026 (Nachtrag 84: Kapsel-Füttern schaltet sich nach Kampfende nicht mehr ab)
+
+**Befund (Läufe 27.11.–02.12.):**
+- 20 Mal brach das Füttern mit `field_context_changed` ab, davon 19 Mal direkt nach Kampfende; der Besuch läuft einmal je Kampf.
+- Gleich danach prüfte `close()` sofort, ob er wieder auf dem Feld ist. Die Lage war da noch nicht stabil, deshalb galt das Menü als „nicht geschlossen“, und `disabled=1` schaltete das Füttern schon beim ersten Fehler für den ganzen Lauf ab. Heute traf das 7 von 9 Läufen, zwischen Etage 2 und 18.
+
+**Änderung (`lufia_capsule_feed.lua`):**
+- `settle_frames=40`: Ein Besuch beginnt erst, wenn Position, Karte und Etage 40 Bilder lang unverändert sind. Sonst gilt `skipped/settling`, und er versucht es bei der nächsten Entscheidung erneut.
+- `close_wait=180`: Nach dem Schließen wartet er bis zu 180 Bilder auf das Feld. Erst danach zählt ein Fehler als „nicht geschlossen“.
+- Abgeschaltet wird wie vorgesehen erst nach `max_faults=3`.
+- Es wurde keine Menüannahme geändert.
+
+**Offen:** Ohne Wunsch-Item hält er das Futter zurück, bis der Plan die Leiste füllt (`capsule_hold`, planned=9 von 32 bis Etage 18). Die Kapsel entwickelte sich deshalb auch ohne Fehler kaum.
+
+## Änderung vom 02.12.2026 (Nachtrag 83: Klotzjagd nicht mehr kurz vor dem Ziel aufgeben)
+
+**Anlass [Nutzer, DE-Lauf run_20261202_184021, Etage 58]:** Er jagte den Klotz-Trupp in Slot 11 (168/170/167). Zwischendurch wich er aus, floh zweimal mit Rückzug und kämpfte gegen zwei Hydra-Trupps. Diese Züge liefen alle in `target_moves` mit, denn der Zähler wurde nur beim Zielwechsel zurückgesetzt. Bei 70 gab er auf (`hunt_given_up`); der Klotz stand da 2 Felder entfernt.
+
+**Änderung:**
+- `choose_hunt` setzt `target_moves` jedes Mal auf 0, wenn der Weg zum Ziel kürzer ist als bisher (`h.best_len`). Damit zählen nur Züge ohne Annäherung.
+- `HUNT_CORE_NEVER_GIVE_UP=4`: Einen Klotz, der höchstens 4 Felder entfernt ist (Manhattan), gibt er wegen der Zugzahl nie auf.
+- Die Etagengrenze `HUNT_CORE_MAX_MOVES_FLOOR=250` bleibt.
+
+**Stand:** 587 Tests OK; ein eigener Test für die Jagdaufgabe fehlt noch. Sicherung: `local_audit/stand_vor_jagd_fortschritt_20261202`
+
+## Änderung vom 02.12.2026 (Nachtrag 82: Pendelschutz fürs Ausweichen, Tiefenmodus ab Etage 70, Start ab Speicherstand 70)
+
+**Anlass [DE Session 20261202_180637]:** Die ersten drei Läufe mit Nachtrag 81 endeten alle mit „Festgelaufen (Schleifenschutz)“ (Etagen 1, 14, 5):
+- E1/E2: Er wich einem fast reglosen Gegner (Muster 0F) zurück aus, die Wegsuche schickte ihn wieder hin. Das Pendeln mit Periode 2 löste den Schleifenschutz aus.
+- E3: Ein Wandläufer (31) blockierte den Gang. Dort pendelte er mit Periode 4.
+
+**Pendelschutz (`dodge_decide`):**
+- Am selben Feld weicht er nicht erneut aus, wenn die Gegnerlage (Slot, Position, Blick) gleich ist wie beim letzten Ausweichen dort.
+- `DODGE_PER_TILE` sinkt von 4 auf 2.
+- `DODGE_NO_PROGRESS=3`: Ohne neuen Bestabstand zum aktuellen Ziel weicht er höchstens 3 Mal aus, danach geht er durch.
+- `DODGE_PAUSE_AFTER_LOOP=30`: Meldet die Navigation Pendeln (recovery), ruht das Ausweichen 30 Aktionen.
+
+**Tiefenmodus [Nutzer]:** „jeder Kampf könnte unser Ende bedeuten“. Er gilt ab der echten Dungeon-Etage `CFG.DEEP_FROM=70`; Grundlage ist `dungeon_floor_now()`, auch beim Start vom Speicherstand.
+- **Gefahr:** `state.enemy_danger` meldet jeden Trupp als tödlich. Damit greifen die vorhandenen Regeln für tödliche Trupps: Umweg mit Kandidat ohne Nachbarfelder, Kantensperre, Wegaufschlag.
+- **Flucht:** `state.battle_deadly` meldet im Kampf immer tödlich, es wird also geflohen. Je Etage bis zu `DEEP_FLEE_MAX_PER_FLOOR=10` Fluchten. Ausnahmen wie bisher: Farmziel, schneller Trupp, nach der letzten Flucht festgesteckt.
+- **Jagd:** keine.
+- **Truhen (`lufia_loot_values.deep`):**
+  - Kein Gegnerfeld am Weg, `why=deep_enemies`. Das gilt auch für blaue Truhen und Prioritätsitems; ausgenommen ist nur fehlendes Unverzichtbares.
+  - Höchstens 3 Felder in Gegnernähe, Umweg höchstens 40.
+- **Ausweichen schärfer (`DEEP_DODGE`):** Auslöser bis 5 Felder, Mindestgefahr 5 %, Abstand 0,05, Kontaktkosten 3, Fortschrittsgewicht 0,10, bis 200 je Etage.
+- **Noch nicht vorgesehen:** gezielte Kämpfe kurz vor dem Boss für ZP/IP.
+
+**Start ab Etage 70:**
+- `Ab_Etage70_starten.bat` setzt `LUFIA_START_ETAGE=70`; der Starter lädt dann jede Episode `Lufia (Germany).Etage70.State` (`CHECKPOINT_START`, `fixed_checkpoint`).
+- `CHECKPOINT_ONLY_FROM_FLOOR1=true` schützt den Etage-70-Stand vor Überschreiben.
+- Der Stand stammt aus Session 141729 E2 (15:11; 1641/1641 KP; alle Pflichtsachen außer Kapsel).
+- Läufe ab dem Speicherstand zählen nicht als Rekord für Commits.
+
+**Tests:**
+- `tests/test_deep_mode.py` (6)
+- `tests/test_enemy_motion.py`: +3 (gleiche Lage, kein Fortschritt, Pause)
+- Gesamt 587 OK.
+- Sicherung: `local_audit/stand_vor_ausweich_pendelschutz_20261202`
+
+## Änderung vom 02.12.2026 (Nachtrag 81: Bewegungsvorhersage je Muster, Ausweichen und Anlaufen von hinten)
+
+**Nutzer:** „Die meisten Truhen weiter mitnehmen, aber den Gegnern auf der Karte besser ausweichen – Bewegungsmuster kennen und grob vorhersagen. Zumindest einzelnen Gegnern sicher ausweichen oder relativ gut einen Kampf von hinten beginnen."
+**Quellen:** [Community/US] ref.ancientcave.net „Encounters/Patterns“ (33 Muster, Regeln je Muster; lokale Kopie vom 29.11.) und Blicktabelle aus dem US-Decomp (Nachtrag 65). **[DE gemessen]** 199.866 Spielerschritte aus `run_*_events.csv` (Gegnerlagen je Schritt) + Muster/Blick je Platz aus den Etagenabzügen:
+- „Proximity“ = **größere Achsenentfernung** (Chebyshev) zu unserem **neuen** Feld: Muster 13 zieht bis 3 in 84 % der Schritte auf uns zu, ab 4 nie (Manhattan trennt nicht).
+- „Auf den Spieler zu“: meist die Achse mit dem größeren Abstand (66–80 %), sonst die andere.
+- Bestätigt: 0B 0-0-1 (Pause 2 in 81 %), 1E immer im Uhrzeigersinn zu unserem Schritt, 0D immer entgegengesetzt, 16 in Nähe immer weg, 31 „erstes freies Feld: gegen den Uhrzeigersinn, vorwärts, im Uhrzeigersinn, hinten“ (relativ zum Blick), Blick = letzte Zugrichtung. Weit entfernte Gegner (> 8) ziehen selten (Raumregel).
+**Neu `lufia_enemy_motion.lua`:** Vorhersage je Muster (fester Takt mit Zeitgeber `7F:E3C6` für 0B, Relativläufer, Hindernisläufer, Zyklen, „bis n Felder zu uns“, „weg von uns“, Zufall; Zwei-Schritt-Muster), Kontaktklasse aus beiden Blicken (7F/3F/normal/BF/80), Baumsuche über alle Aktionsfolgen der Länge 3 (4 Schritte + Schlag/Warten). Offline-Prüfung je Muster: vorhergesagte Kontaktrate ≈ gemessene (z. B. 0F 0,006/0,006, 0B 0,005/0,005, 17 0,021/0,023, 13 0,016/0,017); Treffer der wahrscheinlichsten Lage 54–93 % (außer zufällige Muster). An 4.124 echten Kontakten (21.11.–02.12.) hätte das Modell 91 % einen Schritt vorher mit ≥ 10 % Gefahr gesehen (Median 0,85); in 90 % gab es einen Schritt/Warten mit klar weniger Gefahr.
+**Im Bot (`CFG.DODGE`):** Steht ein Gegner ≤ 4 (Chebyshev) entfernt, werden die Folgen bewertet: Kampf 1 + 2 × Überraschungsgrad, Jagdziel −1,5 (Kontakt erwünscht, am liebsten von hinten), −0,15 je Schritt näher am Ziel (Rückwärtssuche zum Ziel; Truhe über ihre Nachbarfelder), Warten 0,05. Abweichen nur, wenn der geplante Schritt ≥ 10 % Kontaktgefahr hat und die Alternative um ≥ 0,15 besser ist; nie beim Schritt auf die Treppe; je Feld 4, je Etage 80 Mal. „Warten“ = Schlag ins Leere. Ereignisse `dodge` (geplant→gewählt, Gefahr, Gegner), `dodge_keep` (hohe Gefahr ohne bessere Wahl), `dodge_contact`, `dodge_error`. Laufzeit Testaufbau ~50 ms je Entscheidung mit 6 Gegnern in der Nähe.
+**Rekorder:** neue Spalte `enemy_state` (bei Schritten): Maxims Blick und je Gegner `Platz:Blick:Zeitgeber` – zum Nachkalibrieren (Zeitgeber anderer Muster als 0B, Kontaktklasse bei Gegnerkontakt).
+**Offen / Annahmen:** Kontaktklasse bei Kontakt durch den Gegnerzug mit Maxims Blick nach dem Schritt angenommen (DE-Beleg nur für unseren Schritt in den Gegner). Grasfelder: Ausweichen dort nicht bewertet (Abschneiden = eigene Aktion). Raumgrenzen nicht modelliert (nur Abstand > 8).
+**Offline:** 578 Tests OK (neu `tests/test_enemy_motion.py`, 18). Sicherung: `local_audit/stand_vor_bewegungsvorhersage_20261202` (Stand nach Nachtrag 80). Wirkt ab dem nächsten Lauf (Lauf 3 der Sitzung 141729 läuft noch mit Nachtrag 80 ohne Schatzraum-Protokoll).
+
+## Änderung vom 02.12.2026 (Nachtrag 80: Schatzräume meiden, nie zwei Trupps auf einmal)
+
+**Nutzer:** „Noch stärker an den Speedrun-Strategien orientieren – die kämpfen fast gar nicht, fast nur Cores und Unausweichliche. Räume mit vielen Truhen meiden, außer es gibt etwas Unverzichtbares (Todeswaffe, Dekarschwert, Heilzauber, Lebezauber – jeweils nur, wenn wir noch keins haben). Und vermeiden, dass zwei Gegner ihn berühren."
+**DE-Befunde (Läufe 30.11.–02.12.):** Sitzung 122112 (3 Läufe, Etage 23/9/22) ohne Flucht – kein Trupp galt als tödlich; alle drei starben an Kettenkämpfen (Sieg → nächster Trupp daneben → Heilen gesperrt → Angriff → zuletzt einer allein). Kämpfe nach Navigationsziel (1214): Truhe 555, Treppe 339, Jagd 214. **Schatzräume** (1941 Etagenabzüge): Truhen liegen verstreut (1707× größter Haufen = 1) oder 5–8 dicht beieinander (119×, ~6 % der Etagen; Beispiel run_20261111_174655 Etage 7: 6 Truhen, 11 Gegner in einem Raum). Dort 166 von 1032 zuordenbaren Kämpfen (16 %) und 6 von 18 Niederlagen. **Kettenkämpfe** (≤ 2 Schritte nach dem vorigen Kampf): 186 von 1225 Kämpfen (15 %), aber 9 von 18 Niederlagen (5 davon in Ketten ≥ 3).
+**Neu:** (1) `lufia_loot.treasure_rooms`: Truhe gehört zum Schatzraum, wenn ≥ 4 Truhen (sich eingeschlossen) ≤ 6 Felder entfernt liegen; Rechteck + 3 Felder Rand (`lufia_loot_values.treasure_room`). Truhen darin `why=treasure_room`, außer `must_have` (Todeswaffe/Dekarschwert/Heilzauber 0x19–0x1B/Lebezauber 0x1D–0x1E, solange keins vorhanden) – die dann wie Prioritätsitems (Kontakt bei guter Gesundheit erlaubt). (2) Wegsuche: Wege durch einen Schatzraum +40 Schritte (`TREASURE_ROOM_ROUTE_PENALTY`), zusätzliche Kandidaten außen herum; gilt nicht, wenn das Ziel im Raum liegt (Treppe). Offline-Nachspiel auf 12 Schatzraum-Etagen: wo es einen Umweg gibt, 9/9 Startfelder außen herum (+10 Schritte); wo der Raum der einzige Weg ist, weiter hindurch. (3) Keine Jagd im Schatzraum und keine auf einen Trupp mit einem zweiten Trupp ≤ 3 Felder daneben. (4) `MULTI_GUARD`: führt der nächste Schritt neben/in einen Trupp und steht ein zweiter ≤ 3 Felder von diesem Feld entfernt (breite Gegner: beide Felder), nicht gehen – Kante kurz sperren, schwingen nur ohne Gegner direkt neben Maxim, neu planen; je Trupp 5, je Etage 40 Mal, danach wie bisher; nicht beim Schritt auf die Treppe. Ereignisse `treasure_room`, `multi_avoid`, `multi_contact`.
+**Erste DE-Daten zum Rückzug aus Nachtrag 79 (Sitzung 141729 Lauf 2, ab Etage 1 bis Etage 71, alter Code ohne Nachtrag 80):** 22 Rückzüge, fast alle `why=safe` nach 3 Schritten mit nächstem Gegner 3–5 Felder; einmal `no_option` (Etage 68). Kontakt-Slots direkt nach der Flucht `00`, Zeitgeber meist 2. Hydra-Farmen einmal (Etage 60, `flee_skipped reason=farm`), überlebt. Niederlage Etage 71 in einem Kampf gegen 129/129/121 bei vollen KP (5 Flächenangriffe), nicht als tödlich erkannt.
+**Offline:** 560 Tests OK (neu `tests/test_treasure_multi.py`, 13). Sicherung: `local_audit/stand_vor_schatzraum_zweikontakt_20261202`. Lauf 3 der Sitzung 141729 startete während der Änderung (15:14) – erst ab Lauf 4 sicher mit Nachtrag 80.
+
+## Änderung vom 02.12.2026 (Nachtrag 79: Hydra-Farmen nur unter Bedingungen, Rückzug nach Flucht neu)
+
+- **[DE, Läufe 02.12.]** Sitzung 08:51: 7 (Mimic×4, Überraschung), 24 und 52 (beide nach Flucht sofort wieder im Kampf). Sitzung 10:43 (erste mit `AMBUSH_GUARD`): 58 (Hydra-Farm: Etage 54 Aquahydra-Trupp, 3 gefallen; Etage 58 Powerhydra×2, Niederlage), 17 (Flucht, Gegner noch daneben → sicherer Überraschungsangriff, Kontaktklasse 80).
+- **[DE, 30.11.–02.12.]** Hydra-Farmen beendete 3 Läufe (Etage 55, 60, 58), der Rekordlauf 74 farmte nicht. Von 34 gelungenen Fluchten folgte in 23 binnen 3 Schritten der nächste Kampf, oft schon beim ersten Rückzugsschritt (alter Rückzug prüfte nur den Kartenrand, lief in Wand/Gras oder neben einen anderen Trupp).
+- `AMBUSH_GUARD` nach 136 Kämpfen: Überraschungen im Feld 8,0 % (vorher 10,7 %), ungünstige Kontaktklassen BF/80 22 % (vorher 19,5 %) → noch kein messbarer Effekt; keine Nebenwirkungen (keine Abbrüche, 40 s je Etage gegenüber 45 s).
+- **[Nutzer] Hydra-Farmen** (`FARM_STRICT_SPECIES` 151/152): nur, wenn ein handlungsfähiger Eiszauber-Kenner (Sturm/Tornado/Frostfee, ≥ 8 MP) lebt, mindestens 2 Todeswaffen angelegt sind (`FARM_MIN_DEADLY_WEAPONS`), **alle** Figuren volle KP haben und der Hydrastein fehlt. Dann auch tödlich markiert jagen, im Kampf keine Flucht (Bedingung beim Kontakt in `remember_encounter` geprüft, `state.farm_contact_ready`). Sonst keine Hydra-Jagd, Flucht normal. Andere Drop-Ziele (Krebs-/Gorgonstein) wie bisher, aber ohne Ausnahme für tödliche Trupps.
+- **[Nutzer] Rückzug nach Flucht:** Die erste Bewegung nach gelungener Flucht ist frei (der Trupp zieht dabei nicht). Neu: begehbare Kanten (`edge_allowed`, keine Treppe, kein Gras – B wäre eine Aktion), nie auf/neben einen Gegner (2. Feld breiter Gegner und gemerkter Kontakt-Trupp eingeschlossen), größter Abstand, Sackgassen zuletzt, nicht zurück. Mindestens `FLEE_RETREAT_MIN`=3 Schritte, weiter bis Abstand ≥ `FLEE_RETREAT_SAFE`=3 (höchstens 5), dann Heilen/Wiederbeleben über die Hauptschleife. `flee_retreat` protokolliert jetzt `near`, `why` und Zustand/Zeitgeber der Kontakt-Slots (Messung der freien Bewegung).
+- Tests 547 OK (neu `test_flee_retreat.py`). Sicherung: `local_audit/stand_vor_flucht_rueckzug_hydra_20261202`.
+
+## Änderung vom 02.12.2026 (Nachtrag 78: Ausweichen nach Bewegungsregeln, erste DE-Ergebnisse Kampfmodell)
+
+- **[DE, Läufe 01.12. 22:48 und 02.12.]** Zielwahl 305× ohne Fehler/Abbruch. `party_stats` plausibel; Beleg für die Feldlage: Maxim ANG = STR + 20 (Todesschwert ANG 20). Figurenwerte damit DE-bestätigt.
+- Tode 01./02.12.: 4 von 7 begannen mit Überraschung (Pug, Specter, Glotzer, Mimic). Ausgangswert Überraschungen je Kampf: 8–12 %, Erstschläge 7–16 % (Läufe 30.11.–02.12.).
+- **[Nutzer] `AMBUSH_GUARD`:** Gegner, die mit unserer nächsten Aktion ziehen (Zeitgeber `7F:E3C6`=1, DE belegt für Basilisk/Glotzer; Muster, die in Nähe auf uns zulaufen, innerhalb `AMBUSH_TOWARD_RANGE`), bekommen für den ersten Schritt ein Feld mehr Abstand (Stufe 2: ≥3, Stufe 1: nicht daneben; Glotzer-Zeile/Büffel-Spalte +1). 2 Felder breite Gegner mit beiden Feldern. Klötze ausgenommen. Stufe 0 unverändert → bestehender Rückfall der Wegsuche (Strafpunkte 7/17, Umkehrstrafe, Schleifenschutz).
+- Mimic 171 (Etage 7–9) vorsichtig. Tests 533 OK.
+
+## Änderung vom 01.12.2026 (Nachtrag 77: Kampfmodell – Zielwahl, Zauber nach Tötungsschwelle, berechnete Gefahr, Item-Werte)
+
+- **[DE, Läufe 30.11./01.12., ~700 Zielproben]** Zielcursor `0x0026` = Gegnerplatz; Rechts springt zum nächsten lebenden Platz (tote übersprungen); Einzelangriffe trafen den Platz (6/6, unterscheidbare 2/2). Messmodus aus (`MEASURE_TARGETS=false`).
+- **`lufia_combat_model.lua`** [Formeln AC combat/numbers]: physischer/magischer Schaden, Mehrziel-Aufteilung, `pick_spell` (billigster Zauber, der alle sicher tötet, sonst meister wirksamer Schaden), `enemy_round`/`fight` (erwarteter Kampfverlust, Sofort-Tod-Risiko), `target_plan`.
+- **Zielwahl [Nutzer]** (`SMART_TARGETS`, `battle_control.aim`): Todeswaffen-Träger je ein *anderer* voller, nicht immuner Gegner (Ziel der Vorrunde bleibt, solange voll); die übrigen gemeinsam ein freier Gegner (bevorzugt immun, dann wenigste KP); angeschlagene erst, wenn kein voller frei ist. Jeder Cursorschritt geprüft; Seitenwechsel → B; nach 3 Fehlern je Kampf aus. Ereignisse `aim`, `aim_failed`, `aim_aborted`.
+- **Zauber nach Tötungsschwelle** (`KILL_SPELLS`): Zauberstärken DE-ID → AC (Donner 480, Frostfee 420, Drache 390, Phönix 360 …), Gegner-MAB aus den AC-Werten, Caster-INT aus dem Datensatz.
+- **Figurenwerte** [US-Decomp party/stats.c, DE ungeprüft]: ANG +0x29, ABW +0x2B, STR +0x2D, BEW +0x2F, INT +0x31, MUT +0x33, MAB +0x35; Plausibilitätsprüfung, sonst kein Modell. Ereignis `party_stats` je Kampf zum Abgleich mit dem Statusbildschirm.
+- **Berechnete Gefahr:** Feld (`enemy_danger`) und Flucht (`battle_deadly`): höhere von gelernt/berechnet; tödlich ab Modellverlust 1,2 oder Sofort-Tod-Risiko 0,5 (`DANGER_MODEL_*`), Ereignis `danger_model`. Kampfcontroller: Modellverlust ×0,3 (Modell schätzt ~3–5× höher als das Gedächtnis; Kalibrierung mit echten `party_stats` offen).
+- **Heilende Zornangriffe** im Kampf: jemand gefallen → „alle wiederbeleben“ (Regeneration/Rejuvenation/Phoenix); mehrere verletzt ohne Heilung in der Runde → auch Gruppenheilungen.
+- **Item-Werte:** Dekarschwert 600 (vorher 100); Angriffszauber nach Stärke (Donner 145 … Funke 35), Bonus erster Angriffszauber 60; IP-Klassen nach AC ip.htm korrigiert (Stardust Blow/Diamond Dust/Gloomsplash/Combo Attack/Magma Blast/Flash = alle Gegner; Regeneration/Rejuvenation = alle wiederbeleben; Rebirth = Einzelziel; Miracle Care/Iron Barrier/Brilliance = neue Klasse `immunity` 50).
+- **Go-Modus-Blatt:** „CL Rod / CL Deadly Sword“ = entfluchte Todeswaffen (ANG 110/120, Zorn Devastation/Battlecry) gelten als Finisher → Fluchheiler für Etage 99 aufheben passt.
+- Datenmodul jetzt auch mit Grundwerten aller 161 Gegner (`M.stats`). Tests 524 OK.
+
+## Änderung vom 01.12.2026 (Nachtrag 76: Gegneraktionen/Drops als Datenmodul)
+
+- `Lua Skripte/lufia_enemy_actions.lua` (erzeugt von `local_audit/externe_quellen_generator/gen_actions.py` aus der AC Reference): 42 Gegner mit Aktionen (Wahrscheinlichkeit, Stärke, Element, Status + Chance, Flächenwirkung, magisch, Aktionen je Runde, Eröffnungsaktion), 94 mit Drops (Etagen, Chance), 35 Zauberstärken. Andere Gegner: nur normaler Angriff. Tests: `test_enemy_actions.py`. **Noch nicht im Bot verwendet** – Plan: berechnete Gefahr je Trupp (statt nur gelernt), Flucht-/Meide-Entscheidung, Zauberwahl nach Tötungsschwelle, Blocken.
+
+## Änderung vom 01.12.2026 (Nachtrag 75: AC Reference erneut ausgewertet)
+
+- Neu vorsichtig: Fiend 22, Seirein 32, Thunderbeast 36, Venus Fly 105, Moray Vine 106, Black Dragon 160, Ice Roge 173. Farmziel + Cancer 83 → Krebsstein. Ringe gegen Sofort-Tod (Undead 0x15F, Ghost 0x161) 300, S-myst 0x163 150. Details in EXTERNE_QUELLEN.md (Nachtrag 01.12.).
+
+## Änderung vom 01.12.2026 (Nachtrag 74: Rekord 74; Todeswaffen parallel, Fluchheiler bis Etage 99)
+
+- **Rekord ab Etage 1: 74** (Lauf 20261130_220019 E1, ohne Todeswaffe), Commit aa3c4db (lokal). Vergleich: Kämpfe bis Etage 10 nur 17 (vorher 55–65), Stufe ab Etage 40 höher (26/30/35 auf 40/50/60 statt 23–24/31) → „nur Klötze jagen“ wirkt; E2 der Läufe starb aber bei 26/27 (Streuung).
+- **[Nutzer]** Todeswaffen so vielen wie möglich, parallel: `WEAPON_WEARER` + Todesschwert 0x045 → Maxim; Wert 1000 (vorher 400); Checkliste „todeswaffe“ zählt auch das Schwert.
+- **[Nutzer]** Fluchheiler aufbewahren: bis Etage 98 bleiben so viele im Beutel, wie Figuren eine Todeswaffe tragen (`reserved_for_boss`); ab Etage 99 (`RELEASE_DEADLY_FROM_FLOOR`) werden auch Todeswaffen entflucht und keine neuen mehr angelegt (`weapon_wearer={}`), damit Ausrüstung/Optimal die beste Waffe nimmt (Etage 99 noch nie erreicht – ungetestet).
+
 ## Änderung vom 30.11.2026 (Nachtrag 73: Rekord und Etagenstände nur ab Etage 1)
 
 - **[Nutzer]** Rekord (`finalize`, Monitor-Kopf) nur, wenn der Lauf auf Etage 1 begann; ab Speicherstand: „zählt nicht“. `bestwert.txt` auf 65 korrigiert (66 kam aus Lauf ab Stand 60).
@@ -1291,3 +1427,604 @@ Vor öffentlicher Freigabe:
 ---
 
 **Arbeitsprinzip:** Ein reproduzierbarer RAM-Vorher-/Nachher-Test ist stärker als eine Vermutung; funktionierende Emulator-Versionen behalten; jede neue Fähigkeit zunächst an Savestates validieren; langfristigen Erfolg über viele Runs statt einen einzelnen Glücks-Run messen.
+
+## Nachtrag 86 (02.12.2026): Tiefenmodus nach Ausrüstung, Klötze immer, keine Fluchtschleife
+
+- **Tiefenmodus** [Nutzer]: Standard `DEEP_FROM='ausruestung'` – an, sobald `DEEP_NEEDS` (Dekarschwert, Todeswaffe, 2 Finisher, Heil- und Belebezauber; Kapsel egal) laut Checkliste vorhanden; bleibt dann an. Prüfung bei Skriptstart und jedem Etagenwechsel (`checklist_report`), Ereignis `deep_mode`. Zahl = ab Etage wie bisher. Truhenwahl folgt (`loot_values.deep.from_floor` math.huge → 1).
+- **Klötze immer** [Nutzer]: `choose_hunt` jagt Kern-Arten (167–170) auch ohne `AUTO_HUNT` und im Tiefenmodus; normale Gegner/Hydra-Farm nur mit `AUTO_HUNT` und außerhalb des Tiefenmodus. Tiefenmodus-Wrapper nehmen Kern-Trupps aus (echtes Kampfmodell, `state.enemy_danger_base`). Schatzraum/Zweittrupp sperren Klötze nur ab Etage 58 (`HUNT_CORE_ROOM_CHECK_FROM`), und nur wenn ein zweiter Trupp ≤ `MULTI_GUARD_RANGE` steht.
+- **Fluchtschleife** [Nutzer, Lauf 201408 Etage 70]: Zyklop stand reglos in der Tür zum einzigen Treppenweg; `deadly_accept` → 9× hinein, Flucht, Heilen, wieder hinein; erst Fluchtlimit 10 → Kampf (gewonnen). Neu `FLEE_REPEAT_FIGHT`: `flee_retreat` merkt Kontaktstelle + Kontakt-Slots (`state.flee_spots`); zweiter Kontakt mit demselben Trupp ≤ 1 Feld von dort → `flee_skipped reason=repeat`, kämpfen.
+- Fenster: Tiefenmodus-Auswahl „sobald Ausrüstung komplett“ (Standard), Texte zu Jagd/Klötzen/Flucht. Tests 588 OK. Sicherung `local_audit/stand_vor_flucht_wiederholung_20261202`.
+- Nebenbefund: Lauf 201408 (Start Speicherstand 70) kam bis Etage 83 (kein Rekord, da nicht ab Etage 1).
+
+## Nachtrag 87 (02.12.2026): Offene Beobachtungen aus der Messreihe „Standard“ (noch nichts geändert)
+
+Messreihe läuft (Lauf 1–2 alter Code, ab Lauf 3 Stand Nachtrag 86). Bis zum Vergleich mit der Reihe „mit Ausweichen“ keine Änderungen [Nutzer].
+
+- **Tod Etage 64, Lauf 3 (run_20261202_214933)** [DE-Log + Nutzer zugeschaut]: Gruppe vorher angeschlagen (Belebung per Item, Maxim nur geheilt, MP 18→10). Drei Goldgolems (Art 149, Modell loss 0.90) blockierten den Treppenweg → `deadly_accept` nach 5 Ausweichversuchen → Kampf, Flucht gelungen (1 Mitglied gefallen), Rückzug nur 2 Felder (`why=battle`): Golems liefen nach (Muster „Sichtweite ≤ 4: 2-Turn-0-0“ [Nutzer/Community]) → sofort zweiter Kampf (loss 1.25), Flucht, ausgelöscht. Golem-Flächenangriff sehr stark [Nutzer, Ahnenhöhle-Seite]. Nutzer hat Speicherstände auf ca. Etage 58 (F1) und 62 (F2) dieses Laufs.
+- **Idee Todeswaffen** [Nutzer]: Mit 2 Todeswaffen (Maxim + Artea, ~80 % Sofort-Tod je Treffer) ist gegen kleine, nicht immune Trupps Angriff oft besser als Flucht/Angriffszauber. Variante: einen von drei töten, fliehen, heilen, Rest erneut angehen.
+- **Sog** [Nutzer, Community]: Wiederholtes MP-Aussaugen beim selben Gegner bringt immer weniger → nur 1×, nochmal nur nach sehr hohem Ertrag (~100 MP).
+- **Schnelle Verfolger (Goldgolems u. ä.)** [Nutzer]: prüfen, ob nach einer Flucht weiter weglaufen hilft – oder ob früher heilen besser ist (schon nach 1 Schritt), bevor sie wieder heran sind.
+- **Überraschungsangriffe** [Nutzer]: Bot wird auffallend oft überrascht → mit `surprise_candidate` auswerten (Lage: von hinten, Gang, nach Flucht).
+- **Flucht-Wiederholung** (Nachtrag 86) griff in Lauf 3 fünfmal (Etage 55–64) ohne Niederlage dabei.
+- **Klötze 58–60 nicht gejagt** (Lauf 3, aus Etagenabzügen rekonstruiert): Etage 58 Slot 8 (169/168/169/170, 16 Schritte entfernt), Etage 59 Slot 10 (4× 170, 21 Schritte), Etage 60 keiner. Gesundheit gut, Weg kurz. Ursache: Kampfmodell hält Paraklotz (170, US No Core: 75 % Escape, 12,5 % Fry Licht/Fläche/Stärke 300, DFP 2000) für unbesiegbar → rechnet 8 Runden Fry: Verlust 0,79 bzw. 1,43 ≥ Tödlich-Schwelle (0,45 bzw. Modell 1,20) → `risky`, stillschweigend übersprungen. Gelerntes Gedächtnis sagt das Gegenteil (170: 10 Kämpfe, 4,8 % je Gegner, 0 Niederlagen). Später: Escape-Aktion im Modell als Verlassen werten bzw. bei Klötzen das Gedächtnis vorziehen; verworfene Jagdziele protokollieren.
+- Allgemein [Nutzer]: Ab ca. Etage 58 fehlen Übung/Daten; Ausweichen/Bewegungsvorhersage dort ist der größte Hebel.
+- **Paraklotz immer jagen** [Nutzer, 03.12.]: nicht tödlich, viel Erfahrung, kaum Zauberabwehr, in einer Runde erledigt → darf nie als tödlich gelten. Umsetzung nach der Reihe „mit Ausweichen“.
+- **Artea heilt zu breit** [Nutzer, 03.12.]: im Kampf mehrfach alle geheilt, obwohl gezielte Heilung eines Mitglieds (mit dem günstigen Heilzauber) besser gewesen wäre → Ziel-/Flächenwahl der Heilung prüfen.
+- **Hänger Etage 8, Reihe „mit Ausweichen“ (run_20261203_105010)** [DE-Log]: Gruppe angeschlagen (158/430 TP, Heilitems 0). Ab Zug ~1463 kreiste der Bot >4600 Schritte im Sechseck (12,27→12,28→12,26→10,26→10,27→12,27) 2 Felder vor der Treppe (14,27); Gegner 23 pendelte bei 14,24–26, Gegner 15 stand bei 13,25. Nach 2 `dodge`-Einträgen keine weiteren Ereignisse – Schleife liegt in der normalen Wegwahl (Gegnermeidung), nicht im Ausweichen. Fehlt: Fortschritts-Wächter (keine Annäherung an Ziel in N Schritten → Gegnermeidung lockern bzw. Lauf als „hängt“ beenden).
+
+## Nachtrag 88 (03.12.2026): Vergleich Reihe „Standard“ (ohne Ausweichen) vs. „mit Ausweichen“
+
+Gleicher Code (Bot-Datei unverändert seit 02.12. 21:44), DEEP_FROM=60. A = session_20261202_214033 Lauf 3–10 (Lauf 7 Wegfehler ausgenommen, Lauf 10 durch Shutdown bei ≥62 abgeschnitten); B = session_20261203_084225 (6 inkl. Hänger Etage 8) + session_20261203_115040 (10).
+- Etagen A: 64, 23, 22, 29, 39, 30, ≥62 → Mittel 38,4, Median 30. B: 59, 54, 28, 21, 8, 8 (Hänger), 29, 5, 31, 12, 29, 25, 30, 9, 14, 29 → Mittel 24,4, Median 26,5. Permutationstest p≈0,04 (klein, A n=7). Frühe Enden (<15): A 0/7, B 6/16.
+- Kämpfe je Etage: A 1,22, B 1,03 (Ausweichen wirkt). Folge: B im Schnitt ~1 Stufe schwächer (Ø Stufe Etage 10: A 7,0 / B 5,8; Etage 20: 13,8 / 12,2; Etage 28: 17,4 / 16,6).
+- **Größte Todesursache beider Reihen: Flucht-Wiederholung (Nachtrag 86)**. `flee_skipped reason=repeat` → Kampf → Niederlage in A 2 von 11 Fällen, in B 6 von 9 (Etage 9, 12, 28, 29, 30, 54). Muster: stehende Gruppe blockiert den Treppenweg → `deadly_accept` nach 5 Umgehungen → Flucht → Rückkehr → Wiederholungsregel erzwingt Kampf → tot.
+- **Gigatruhe (172, Blue Mimic, Etage 29–31)**: 6 von 23 Läufen enden dort (A 2, B 4), jedes Mal über Wiederholungsregel. Gedächtnis: 19 Kämpfe, hohe Verluste.
+- Folgerung: Ausweichen spart Kämpfe, kostet aber Erfahrung; Hauptproblem ist nicht das Ausweichen, sondern das Erzwingen tödlicher Kämpfe gegen Blockierer.
+
+## Nachtrag 89 (03.12.2026): Gemerkte Punkte umgesetzt (nach dem Vergleich)
+
+Sicherung `local_audit/stand_vor_backlog_20261203`. Tests 593 OK. Nutzer: Ausweichen „noch nicht ausgereift“ → künftige Läufe ohne Ausweichen (im Fenster abwählen).
+- **Paraklotz/Klötze** [Nutzer]: Reine Klotz-Trupps (167–170) werden nicht mehr vom Kampfmodell bewertet (`model_fight` → nil), nur das Gedächtnis zählt → nicht mehr `risky`, werden gejagt; im Kampf keine Modell-Flucht.
+- **Flucht-Wiederholung entschärft**: Kampf bei erneutem Kontakt nur, wenn keine Art des Trupps eine Niederlagenquote ≥ `FLEE_REPEAT_MAX_WIPES` (0,15) im Gedächtnis hat (`state.group_wipe_rate`). Sonst erneut fliehen (`flee_decision …;repeat=hard`) und Sperrzähler der Kontakt-Slots auf 0 → Wegsuche versucht wieder 5× zu umgehen; nach `FLEE_MAX_PER_FLOOR` (3) Fluchten je Etage wird wie früher gekämpft. Gigatruhe (7/19) fällt darunter.
+- **Fortschritts-Wächter** (`STUCK_WATCH`): kein neues Feld, kein Kampf, keine Truhe seit 250 Entscheidungen → Ausweichen/Gegnermeidung/Jagd für die Etage aus, Kantensperren weg (`stuck_watch stage=loosen`); nach 600 → Lauf endet „Festgelaufen (Schleifenschutz)“, Runner startet nächste Episode.
+- **Sog nur einmal** [Nutzer]: Bringt ein Sog weniger als `absorb_repeat_gain` (100) MP, kein weiterer Sog in diesem Kampf.
+- Offen: Artea gezielt heilen (Einzelziel im Kampf, Steuerung DE ungemessen → Nutzer fragen), schnelle Verfolger (früher heilen/weiter weg), Todeswaffen-Angriff, Lauf 231739 „Kein Weg zur Treppe“ Etage 7, Überraschungsangriffe, Kapsel-Halten.
+
+## Nachtrag 90 (03.12.2026): Läufe ab Etage 70, Todeswaffen-Kampfregel, Flucht nur vor Killern, Go-Liste nach Blatt
+
+**Läufe** session_20261203_152455 (10× Speicherstand Etage 70, gleicher Grundriss, Code Stand Nachtrag 89, Ausweichen an, Tiefenmodus ab 60): erreicht 74, 75, 80, 72, 78, 80 (Schleifenschutz-Stopp, nicht Wächter), 85, 73, 84, 83 → Ø 78,4. 171 Kämpfe, 127 Fluchtentscheidungen (74 %), 109 Fluchten gelungen; danach derselbe Trupp auf der Etage doch bekämpft in ~64 %. Ausgefochtene Kämpfe 52 gewonnen / 10 verloren. **Alle 10 Niederlagen** in einem erzwungenen Zweitkampf (8× `flee_skipped reason=repeat`, 2× Flucht misslungen) gegen Erzunhold 23 (4×), Dschinne 13–17 (5×), Eisroge 173. Maxim (Todesschwert, Artea ohne Todeswaffe) griff nur in 43 von 85 Zügen an (22 Zorn, 11 Angriffszauber, 5 Sog, 4 Heilung).
+
+**Umgesetzt** (Sicherung `local_audit/stand_vor_todeswaffen_kampf_20261203`, Tests 595 OK):
+- `lufia_battle_control`: `deadly_attack_first` – Todeswaffen-Träger greifen an (kein Zauber/Zorn/Sog/Blocken), solange ein Gegner nicht sofort-tod-immun ist; Notheilung (Zorn-Heilung, Heilzauber auf alle) bleibt davor. Sog-Figur nie ein Todeswaffen-Träger.
+- Bot: `FLEE_ONLY_KILLERS` – im Kampf nur fliehen vor `AVOID_SPECIES` oder Arten mit Niederlagenquote ≥ `KILLER_WIPES` 0,25 bei ≥ `KILLER_MIN_BATTLES` 8 (derzeit Gigatruhe, Liebeswürger); sonst `flee_skipped reason=no_killer`. Feld-Umgehung unverändert.
+- Go-Liste (`lufia_loot_values.checklist`, Auswertung `lufia_loot.checklist` mit Rollen-Gruppen): Dekarschwert + 2 Teile + Todeswaffe; Kapsel/Heil-/Belebezauber raus; `DEEP_NEEDS` entsprechend. Maxim-3x [DE-ROM: IP 14–18/20 = 3× Element]: Silberdegen 0x052, Feuersäbel 0x05B, Nebeldegen 0x05E, Tektoschwert 0x061 (schwache Gladius/Frostdegen/Feuerdolch bewusst nicht, Nutzer: „später testen“), entflucht. Todesschwert 0x046 oder 0x045+Fluchheiler. Artea: Todesrute 0x07E oder 0x07D+Fluchheiler, Gorgonstein. Furie zählt als Teil. Monitor hebt die 3x-Waffen hervor.
+- ROM-Beleg: 0x045 Todesschwert verflucht, nur Maxim, ANG 20 (= 80 % Sofort-Tod-Version); 0x046 entflucht ANG 120, Zorn Schlachtruf.
+
+## Nachtrag 91 (03.12.2026): Beobachtungen Reihe ab Etage 70 (Stand Nachtrag 90, ohne Ausweichen) – noch nichts geändert
+
+- **Etage 97 erreicht** (run_20261203_170537, Start Speicherstand 70): Tod gegen 4× Todesrufer 187 (AVOID). Flucht richtig gewählt, 1. Versuch misslungen. **Fehler: Fluchtversuche 2/3 laufen nie** – `flee_skipped attempt=2;seen=nil;step=0` (Befehlsrad Runde 2 nicht erkannt); in allen Logs 373 erste Versuche, 0 echte zweite/dritte, 42× übersprungen. Im Feld auf Etage 28 (=97) keine `deadly_avoid`-Einträge – Bot lief zur Treppe in den Trupp (Ursache prüfen).
+- **Heilfeld ignoriert** [Nutzer, Screenshot Etage 72]: 6 Zauber (1× Stärker, 5× Strong) 2–3 Felder neben unbenutztem Heilfeld. Ursache: `defer_to_tile` nur bei `heal_tile_needed` (Gruppe <75 % / Figur <50 %), Vollheilung (top_off) füllt darüber trotzdem auf. Fix geplant: Heilfeld ≤10 Schritte und irgendein Defizit → erst Feld.
+- **Im Kampf** [Nutzer, Etage 75]: Artea „Stärker“ auf alle zu schwach (Champion/Valor fehlten); besser Guy/Dekar Heilsirup auf Maxim. Braucht Item-Einsatz + Einzelziel im Kampf – DE ungemessen → Rekorder-Mitschnitt.
+- **Champion/Valor** [Nutzer]: „fast immer mitnehmen“. Bisher 72× geöffnet, 6× liegen gelassen (2× Gesundheit, 2× Schatzraum, 1× Umweg, 1× Frühphase). **Regel (Nutzer 03.12.)**: immer holen – auch bei Umweg, im Schatzraum und gerade bei kritischer Gesundheit (Zauber sofort nutzbar). Einzige Ausnahme: Etage ≥ 70 UND der jeweils andere Zauber bekannt UND Truhe im Schatzraum bzw. Weg durch einen Schatzraum → liegen lassen. Feinere Abwägung (Entfernung, Gegner am Weg, Todeswaffen) später aus Daten ab 70.
+- [Nutzer]: Läufe ab Etage 70 haben Vorrang (wenig Daten, Bot muss „üben“, klare Regeln ableiten). Hinweis: bisher alle vom selben Speicherstand → weitere Speicherstände ≥70 für Vielfalt.
+
+## Nachtrag 92 (03.12.2026): Auswertung Reihe ohne Ausweichen (session_20261203_170318) + Niederlagen-Fehler behoben
+
+- Etagen (Start 70, gleicher Speicherstand): 75, 97, 72, 94, 71, 76, 74, 83, 81, 74 → Mittel 79,7 / Median 75,5. Vorreihe mit Ausweichen (152455): Mittel 78,4 / Median 79. Kein belastbarer Unterschied; Streuung größer (2× über 90, 3× unter 75). Keiner am Ziel.
+- Todesursachen: 8 von 10 gegen Trupps, die das Modell als tödlich einschätzte (Verlust 0,44–0,65: Erzunhold 23, Höllenbote 121, Hades 124, Megazyklop 13, Wind-/Wasserteufel 16/15) – Flucht jeweils mit `reason=no_killer` unterdrückt. 1× Todesrufer (Flucht misslungen, Versuche 2/3 kaputt), 1× Glanzdrachen 162 (Flucht misslungen, 4 KO nach 3 Gegneraktionen).
+- **Fehler gefunden**: Niederlagen kamen kaum ins Gefahrengedächtnis. Das Spiel setzt die Gruppe am Eingang zurück, bevor `blog.finish` liest → `wiped=0;down=0`. Nur 40 von 117 tödlichen Kämpfen aller Logs waren erfasst; gescheiterte Flucht mit Niederlage (`reason=fled`) wurde gar nicht gezählt. Folge: `is_killer` kannte keinen tiefen Gegner → `FLEE_ONLY_KILLERS` hat ab 70 praktisch jede Flucht verhindert.
+- **Fix** (`lufia_battle_log.lua`, Sicherung `local_audit/stand_vor_niederlagen_fix_20261203`): `tick` merkt `all_down`, sobald alle gleichzeitig am Boden liegen; `finish` wertet das als Niederlage; Flucht+Niederlage zählt. 3 neue Tests.
+- **Gedächtnis nachgetragen** aus den Logs (letzter Kampf jedes Laufs mit „Ausgang erreicht“, 77 Kämpfe): Killer jetzt (≥8 Kämpfe, ≥25 %): Erzunhold 9/22, Höllenbote 4/16, Powerhydra 4/16, Blutdrachen 3/10, Liebeswürger 2/8, Gigatruhe 12/20. Knapp darunter: Windteufel 3/13, Serfaco 2/7 (zu wenig Kämpfe).
+- Offen bleibt: Flucht bringt nach früherer Auswertung meist nur einen Aufschub (Wiederbegegnung); Fluchtversuche 2/3 reparieren ist Voraussetzung, damit die Killer-Flucht etwas taugt.
+
+## Nachtrag 93 (04.12.2026): Testskript Gegnervorhersage (Stufe 1)
+
+- Neu, eigenständig (nicht im Bot): `Lua Skripte/lufia_gegner_vorhersage.lua`, Start `Gegnervorhersage_starten.bat`. Lädt F7/F8 [Nutzer: Raum mit einem Gegner; F7 laut Nutzer Muster „Player moved → 1 Step clockwise“ = 0x1E], je Runde: Vorausschau per `memorysavestate` über 4 Aktionen (gleiche Wartezeit wie echt) → Overlay OB/WANN/WOHIN je Gegner → 50 Bilder warten → Aktion (Liste `AKTIONEN`, Standard Schlag/Schritt abwechselnd, Rückweg zum Start) → Soll/Ist-Vergleich → CSV `Lufia_RAM_Lab/gegnervorhersage/vorhersage_*.csv`.
+- Misst je Runde: Zufallszeiger vorher/nachher, gezogene Bytes, ganze Tabelle vorher, Neufüllung nachgebaut = echt? (Adressprüfung), Gegnerlage/Blick/Muster/Zeitgeber `7F:E3C6` vorher/nachher, Änderungen in der Wartezeit (Nachlauf), Maxim bewegt ja/nein (Wand = nur Drehung), spätere Prüfung der +2..+4-Vorhersagen.
+- Aktionen, die laut Vorausschau Kampf, Treppe oder Gegner direkt daneben bringen, werden übersprungen; ohne sichere Aktion neu laden.
+- Stufe 2 (Modell ohne Vorausschau) noch nicht gebaut → Anzeige „unbekannt“. Grundlage später: `lufia_enemy_motion.lua` (Muster-Regeln) + Zufallsnachbau. Tests: `tests/test_gegner_vorhersage.py` (4).
+
+## Nachtrag 94 (04.12.2026): Erster Lauf Gegnervorhersage (vorhersage_20261204_190014.csv, 286 Runden)
+
+- **Stufe 1: 286/286 richtig**, spätere Prüfung +2/+3/+4: 544/544 richtig. Emulation deterministisch, Adressen für Lage/Blick stimmen [DE]. Keine Bewegung in der Wartezeit → 50 Bilder Nachlauf reichen.
+- **Zufall [DE bestätigt]:** 3/3 Neufüllungen genau wie nachgebaut (Tabelle 7E:0521, Zeiger 7E:0559, XOR 31/24). Schritte ziehen 0 Bytes (F7, F8). Schlag: F7 0 Bytes, F8 genau 1 Byte (63/63).
+- **F7, Muster 1E [DE 76/76]:** zieht bei jedem Schritt genau 1 Feld im Uhrzeigersinn zu Maxims Schrittrichtung (hoch→rechts, rechts→runter, runter→links, links→hoch), Blick = Zugrichtung; beim Schlag nie (80/80); verbraucht keinen Zufall → ohne Vorausschau voll vorhersagbar. Sonderfall 4/4 (jeweils erste Aktion nach dem Laden): „Hoch“ ohne Schritt (Maxim nur gedreht, Gegner 2 Felder darüber), Gegner springt 2 Felder nach rechts – offen.
+- **F8, Muster 1B (Abstand 5/5):** dreht bei jedem Schlag abwechselnd oben/rechts (= „weg von uns“, Ecke → nur Drehung), bei Schritten nie. Wegen streng abwechselnder Aktionsfolge nicht von Takt 1-0 trennbar → Option `ZUFALLS_FOLGE` (Standard an).
+- Im RAM sind je Etage 6 Feldgegner aktiv; die außerhalb des Raums haben sich in keiner Runde bewegt.
+
+## Nachtrag 95 (04.12.2026): Gegnervorhersage mit Monitor-Fenster [Nutzer: „wie der Kampfmonitor, langsamer“]
+
+- Eigenes Fenster (forms, wie Live-Monitor): Karte um Maxim (Wände/Gras/Treppe, Maxim mit Blick, Gegner mit Platznummer, Vorhersage +1 orange / +2..+4 hell mit Linie, Maxims Planfelder 1–4, rotes X = falsches Soll), „JETZT“ mit Countdown, geplante Aktionen +1..+4, letzte Aktion grün/rot mit Soll/Ist und Zufallsverbrauch, Gegnerkarten (Muster, Community-Regel, +1..+4), Verlauf.
+- Langsamer nur per Wiedergabetempo (`TEMPO_PROZENT=30`, BizHawk `client.speedmode`); Spielbilder (WARTEN/NACHLAUF 50) unverändert → Messung vergleichbar. Vorausschau ungebremst. Beim Beenden Tempo 100 zurück. Pause = BizHawk-Pause.
+- Ohne BizHawk mit nachgebautem Speicher/Fenster durchgelaufen (5 Runden, keine Monitorfehler); im echten BizHawk noch ungeprüft.
+
+## Nachtrag 96 (04.12.2026): Gegnervorhersage – Fokus auf Gegner, Stufe 2 = Bot-Modell [Nutzer]
+
+- [Nutzer]: „Was Maxim macht, interessiert nicht – wie die Gegner agieren und ob der Bot das sicher vorhersagen kann.“ Klarstellung: Stufe 1 (Vorausschau) ist ein Blick in die Zukunft des Emulators und stimmt durch Determinismus fast zwangsläufig – sie prüft Adressen/Timing, nicht das Wissen des Bots.
+- **Stufe 2 jetzt = genau das Bot-Modell** `lufia_enemy_motion.step` (Musterregeln, Raten, Zeitgeber), ohne Vorausschau; Passierbarkeit vereinfacht (Kantenwand-Modell, Gras/Figuren sperren, Türen nicht nachgebaut). Bewertung je Gegner bis Abstand 8: oberster Ausgang (Lage + Blick) gegen Ist nach 50 Bildern; „sicher“ ab 95 %. Klassen: sicher+richtig / sicher+FALSCH (gefährlich) / unsicher. Statistik je Muster; CSV-Spalte `stufe2_botmodell`.
+- **Zeitpunkt gemessen:** je Gegner Bild nach Tastendruck, ab dem sich Blick bzw. Lage ändert (erste–letzte Änderung), Spalte `zeitpunkt_bilder` – für „wann darf der Bot auslesen“.
+- Fenster neu: Kopf mit Modell-Bilanz; je Gegner Karte „Bot-Modell sagt … (sicher/unsicher %)“, Kontrolle (Vorausschau), „Letzte Aktion: RICHTIG/FALSCH“ mit Modell vs. Ist; Tabelle je Muster; Verlauf. Maxim nur noch eine Zeile.
+- Erwartung vorab: Modell rechnet Muster 1E mit Rate 0,70 → „unsicher“, obwohl F7 76/76 Züge zeigte. Abweichung (Bot-Logs 0,5–0,65 vs. hier 100 %) evtl. Lesezeitpunkt im Bot – wird mit `zeitpunkt_bilder` geprüft. Modell selbst unverändert.
+
+## Nachtrag 97 (04.12.2026): Gegnervorhersage – Zugfolge +1..+4 des Bot-Modells [Nutzer-Plan]
+
+- [Nutzer]: Bot liest Lage/Muster, sagt die Zugfolge voraus („bleibt, bleibt, rechts“), führt aus, vergleicht. Umgesetzt: `model_chain` – je Gegner `lufia_enemy_motion.step` Schritt für Schritt über die geplanten 4 Aktionen (jeweils wahrscheinlichster Ausgang, Zeitgeber per `next_timer`), Sicherheit = Produkt der Wahrscheinlichkeiten (sicher ≥ 95 %). Vorhersage wird festgeschrieben und geprüft, wenn ihre Aktion ausgeführt ist (nur bei unveränderter Aktionsfolge). Bilanz je Horizont +1..+4 (sicher+richtig / sicher+FALSCH / unsicher), CSV `modell_zugfolge_geprueft`.
+- Maxims eigene Lage je Schritt kommt aus der Vorausschau (ob sein Schritt gelingt); die Gegnervorhersage nutzt nur Regeln. Zufallstabelle nutzt das Modell noch nicht (nur Zeitgeber bei 0B) → nächster Ausbau.
+- Auslesen der Feldfiguren [DE]: Lage/Blick/Muster je Platz 8..39 aus RAM; 286/286 + 544/544 Vergleiche passend, Aktiv-Flag 7E:0622+i.
+
+## Nachtrag 98 (04.12.2026): Gegnervorhersage – einfache Ansicht, feste Folge, Pause [Nutzer]
+
+- F7 neu [Nutzer]: Raum mit Fliege, Pilz, Blob. Aus dem Speicherstand gelesen (lokal): Waldpilz 174 Muster 1E (unten links, −3/+3), Moskito 71 Muster 0B Zeitgeber 2 (oben, +1/−3), Proto-/Bioblob 164/165 Muster 0B Zeitgeber 2 (rechts, +4/+2); Zufallszeiger 52.
+- Skript: einmal laden (nur F7), feste Folge `Left, B, Down, TurnRight (R+Rechts, nur Blick), Right, Up, Left, B` (wiederholt), kein Überspringen; droht laut Vorausschau Kampf/Treppe → anhalten. Nach jeder Vorhersage BizHawk-Pause (weiter mit Pause-Taste).
+- Ansicht `einfach`: „Maxims nächster Move“, je Gegner „<Lage> <Name>: <Bewegung>“ + Bot sicher/unsicher, Kontrolle klein; „Letzter Move – so war es“ (vorhergesagt/tatsächlich, RICHTIG/TEILS/FALSCH); Bilanz. Gleiches im Spielbild.
+- Drehen mit R: Modell setzt „alle bleiben“ [DE 29.11., nur ohne Gegner in Reichweite 2 gemessen]. 0B mit Zugtakt: Modell kennt den Zeitpunkt (Zeitgeber), nicht die Richtung (Zufall) → Anzeige „bewegt sich – Richtung unklar (Zufall)“, Wertung TEILS, wenn er zog.
+
+## Nachtrag 99 (04.12.2026): Modus „manuell“ + Befund neuer F7-Raum (vorhersage_20261204_201239.csv, 9 Züge)
+
+- [Nutzer]: „Maxim springt“ = sichtbare Vorausschau (memorysavestate vor/zurück; `client.invisibleemulation` wirkt in dieser BizHawk-Fassung offenbar nicht). Kein Neuladen: Lauf 201239 = ein Ladevorgang, Züge fortlaufend.
+- **Befund Bot-Modell, neuer F7:** Waldpilz (1E) 9/9 richtig (Schritt → zieht, Modell nur 70 %; Schlag/Drehen → bleibt, sicher). Moskito und Blob (0B): **Zeitpunkt 100 % richtig** (Zeitgeber; ziehen jede 3. Aktion, R-Drehen zählt nicht mit), **Richtung nicht** (Modell würfelt 4 × 23 %; 1 von 6 zufällig getroffen). → Nächster Ausbau: 0B-Richtung aus Zufallstabelle (Hydra-Regel 30.11.: Zufall(4) aus 2. Byte), Reihenfolge bei zwei 0B im selben Zug messen; 1E-Rate auf 1,0.
+- **Modus `manuell` (Standard):** kein Laden, keine Vorausschau. Nutzer steuert; Fenster zeigt je möglichem Zug (links/rechts/hoch/runter/Schlag) die Modell-Vorhersage je Gegner. Zug erkannt über Tasten (joypad.get) + Lageänderung, ausgewertet nach 40 ruhigen Bildern; mehrere Schritte am Stück, Kämpfe, Neuladen nicht gewertet. CSV `manuell_*.csv` (Vorhersage, Wertung, Zeitpunkte).
+
+## Nachtrag 100 (04.12.2026): 1E sicher, 0B-Richtung aus Zufallstabelle, Anzeigefehler behoben
+
+- **1E Rate 0,70 → 1,0** in `lufia_enemy_motion.lua` [Nutzer: „76/76 ist sicher“; DE F7 76/76 + 9/9]. Wirkt auch im Bot (Ausweichen/Anlauf). Sicherung `local_audit/stand_vor_1E_sicher_20261204`. Tests 605 OK.
+- **0B-Richtung [DE Lauf 201239, Hypothese]:** in Aktionen mit Zeitgeber 7F:E3C6 == 1 zieht jeder nahe 0B-Gegner ein Zufallsbyte, in Platz-Reihenfolge (Moskito Platz 9 = 1. Byte, Blob Platz 12 = 2. Byte); Richtung = Byte·4/256 (0 hoch, 1 runter, 2 links, 3 rechts). 5/5 echte Züge passend; 1 Fall (Ziel rechts vermutlich gesperrt) weder Schritt noch Drehung → gesperrt = unsicher. Auch bei Zeitgeber 0 werden 2 Bytes gezogen (ohne Zug) – Zweck offen; für +1 unerheblich, für +2.. noch nicht nachgebaut. Ferne 0B (Abstand 15) ziehen keinen Zufall. Im Skript (`M.rng_dirs_0B`), noch nicht im Bot.
+- **Anzeigefehler Modus manuell [Nutzer]:** „So war es“ rechnete die Vorhersage nach dem Zug neu; der Gegner stand dann auf seinem Zielfeld (Belegungsbit) → „bleibt stehen“. Jetzt wird die vor dem Zug angezeigte Vorhersage gewertet. Zufallszeiger „vorher“ jetzt beim Vorhersagen (Zug verbraucht schon im ersten Bild). Manuelle CSV enthält die Zufallstabelle.
+
+## Nachtrag 101 (04.12.2026): 0B-Zufallsregel korrigiert (Blob)
+
+- **[DE Lauf manuell_203418, 93 Aktionen]** Nutzer: Moskito/Waldpilz stimmen, Blob nur zufällig. Ursache: **jeder nahe 0B-Gegner mit Zeitgeber 0 ODER 1 zieht ein Byte**, in Platzreihenfolge; nur Zeitgeber 1 nutzt es als Richtung. Nachdem die Zeitgeber von Moskito und Blob auseinanderliefen, zog der Moskito (Platz 9, Zeitgeber 0) das 1. Byte und der Blob das 2. – das Skript gab dem Blob das 1. Damit ist auch das frühere „2 Bytes bei Zeitgeber 0“ erklärt.
+- Nachgerechnet: **69/70** Schritte richtig (davon 3× Ziel gesperrt → nur in Zufallsrichtung gedreht). 1 Fall (Moskito, 20,34 → runter) weder Schritt noch Drehung, wie schon in Lauf 201239 → „gesperrt“ bleibt unsicher (dreht 3, bleibt 2). Einmal sagte das Modell „runter frei“, der Moskito drehte nur → Begehbarkeitsprüfung für Gegner noch nicht ganz exakt.
+- Selten zieht eine Aktion zusätzliche Bytes (3× in 93: +12, +6, +4), immer nach den Gegnerzügen → für +1 unschädlich, für +2.. ungeklärt.
+- `M.rng_dirs_0B` angepasst, Test `test_rng_direction_0B_timer0_consumes_first` (echte Daten). Sicherung `local_audit/stand_vor_blob_rng_fix_20261204`. Noch nicht im Bot.
+
+## Nachtrag 102 (04.12.2026): Käfer (Muster 0F) entschlüsselt, gesperrtes Feld sicher
+
+- **[DE Lauf manuell_204939]** Nutzer: Moskito/Waldpilz/Blob stimmen, Käfer nicht. Käfer (Platz 21, Muster 0F): bei Zeitgeber 0 oder 1 zieht er ein Byte b. **b < 64 → 1 Schritt auf Maxim zu, quer zur eigenen Blickrichtung** (Blick hoch/runter → waagrecht, sonst senkrecht), Zeitgeber bleibt 0 (kann in der nächsten Aktion wieder ziehen → Verfolgungsketten). **Sonst 1 weiteres Byte, kein Schritt, Zeitgeber → 2.** 23/23 Entscheidungen, 13/13 Richtungen. Maxim-Lage nach seinem Zug angenommen (vorher/nachher war in den Fällen gleichwertig). Gleiche Achse (Abstand 0) noch nie gesehen → „unbekannt“.
+- 0B und 0F ziehen gemeinsam in Platzreihenfolge; nahe 0B mit Zeitgeber 0 = 1 Byte ohne Schritt (jetzt p=1 statt 0,95).
+- **Gesperrtes Ziel → „bleibt stehen“ sicher, Blick wird nicht gewertet** [Nutzer: Moskito-Bild schaut immer nach unten]. RAM-Blick dreht sich mal (3×), mal nicht (≥4×).
+- Nachgespielt über 3 Protokolle: 257 richtig, 10 gesperrt (Lage richtig), 2 Ausreißer nur in Aktionen mit Sonderverbrauch (+6/+4 Bytes). `M.rng_plan` (ersetzt intern `rng_dirs_0B`), Tests mit echten Daten. Sicherung `local_audit/stand_vor_kaefer_0F_20261204`. Noch nicht im Bot.
+
+## Nachtrag 103 (04.12.2026): Gegner-Bewegungsskripte direkt aus der DE-ROM
+
+- **Quelle:** US-Decomp `src/actor/actor_primary.c` (Befehlssatz der Gegner-Skript-VM) + lokale DE-ROM (nur gelesen, nichts veröffentlicht). DE-Code in Bank 83 um +2 verschoben: Befehlstabelle 83:D469 (US D467), Handler je +2. **Skript-Tabelle DE 91:9AFF** (US 91:A1D4; Sprungziele = Basis + Operand). Skriptzeiger je Aktor **7F:E506 + 3·Platz** (16 Bit, Bank 91), Zeitgeber 7F:E3C6+Platz.
+- **Ablauf je Aktion [Decomp C7F8]:** Zeitgeber > 0 → −1; wird er dabei 0 oder war er 0 → Skript läuft bis zum nächsten Halt (Schritt/Zeitgeber setzen). Alle Gegner in Platzreihenfolge → gemeinsame Zufallsreihe.
+- **Befehle (Auszug):** 00–03 Schritt hoch/runter/links/rechts; 09 a b = Zeitgeber := Zufall(a)+b (**zieht immer 1 Byte, auch bei a=0**); 16 = Zufallsrichtung (1 Byte, ·4/256); 22 = Sprung; 28 n = Byte ≥ n → Sprung; 10 = Schritt zu Maxim; 31 r = Maxim im Radius r?; 30 = Ruhe-Test (Feldattribut &0x30 = 0x30 → Gegner bleibt stehen, Skript rückt nicht vor → erklärt „ferne Gegner ziehen nichts“).
+- **Entschlüsselt:** 0B = `30 | 09 00 02 | 16 | Sprung` (bestätigt unsere 3er-Folge und Bytes exakt). 0F = `30 | 28 3F → sonst 10 | (≥63:) 09 00 02` → Schrittgrenze **63** statt 64 (Daten passten zu beidem; korrigiert). 2E (Minotaurus) = 8× rechts, 8× runter, 8× links, 8× hoch, ohne Zufall; Phase steht im Skriptzeiger. 22 (Kürbiskopf) = `09 00 01 | 16 | 09 00 02 | 43 Teleport | 42 Erscheinen | 09 00 01 | 40 | 09 00 01`. 27 = `31 04 → (nah) 41 Teleport bei Maxim, 42, 09 00 01, 40 | 16 | 09 00 02`.
+- **Schatzraum-Lauf (manuell_204939 ab Aktion 104):** viele Teleporter (22/27) und Minotauren (2E) → Zufallsverbrauch 4–15 Bytes je Aktion; die 0B-Vorhersagen dort lagen daneben, weil Teleporter vor ihnen ziehen und das Modell sie nicht mitzählt.
+- **Umgesetzt:** Protokoll schreibt jetzt je Gegner Skriptzeiger (`c…`) und Aktorflags (`g…`) mit; Schrittgrenze 0F = 63. **Nächster Schritt:** Skript-VM im Vorhersageskript nachbauen (Befehle der Muster 0B/0F/1E/22/27/2E zuerst), dann mit einem neuen Schatzraum-Protokoll prüfen. Sicherung `local_audit/stand_vor_skriptzeiger_20261204`.
+
+## Nachtrag 104 (04.12.2026): Skript-VM im Vorhersageskript, Schatzraum geprüft
+
+- **[DE Lauf manuell_214216, Schatzraum, 66 Aktionen, mit Skriptzeigern]** Nutzer: Teleporter = Amokschädel/Killerkürbis (Muster 22) und Nachtgeist (27); Minotauren (2E) laufen stur. Ruhende Gegner tragen Flag 0736 Bit 6 (g40) und laufen nicht.
+- **Nachbau `M.vm_run`/`M.vm_plan`:** Zeitgeber-Vorlauf, Befehle 00–03, 09, 10, 16, 22, 28, 30, 31, 3E, 40, 41, 42, 43; Gegner in Platzreihenfolge mit gemeinsamer Zufallsreihe. **Ergebnis:** in allen 56 regulären Aktionen Skriptzeiger und Zeitgeber aller Gegner exakt; Zahl der Zufallswerte exakt, außer bei Teleports.
+- **Teleport [Decomp CEA8, Daten bestätigt]:** je Achse (erst senkrecht, dann waagrecht) 1 Byte Richtung; Lauf messen (bis gesperrt/außerhalb Aktorkasten 7F:E5F6/E61E/E646/E66E), sonst Gegenrichtung; Lauf ≥ 2 → 2. Byte Weite (Kürbis 2–14, Nachtgeist ab Maxim 2–3), sonst Achse unverändert. Aufzeichnung: Achsen mit Versatz 0 ⇔ 1 Byte weniger (z. B. Aktion 2/25/43/61 je −2). Exakt vorhersagbar nur mit Begehbarkeit → nutzt die Bot-Begehbarkeit (noch ungeprüft). Ziel steht danach in 7F:DB4C+2·Platz (Wiedererscheinen).
+- **Schritt zu Maxim (10) [Decomp C9C5]:** Umschaltbyte 7F:E5A6: ≠0 → erst senkrecht, sonst erst waagrecht; gleiche Höhe → andere Achse; wechselt nach jedem Schritt (`M.chase_face`).
+- Skripte werden zur Laufzeit aus der ROM gelesen (`CARTROM`, sonst `System Bus`; Prüfbyte 91:9BBF = 30), nichts davon gespeichert; ohne ROM-Zugriff altes Modell. Tests mit selbstgebautem Skript. Sicherung `local_audit/stand_vor_skript_vm_20261204`.
+
+## Nachtrag 105 (04.12.2026): Schatzraum-Lauf 2 mit Skript-VM
+
+- **[DE Lauf manuell_220122, Schatzraum, 60 Aktionen]** Erstmals mit VM: **770 von 840 „sicher“-Vorhersagen richtig (92 %)**, keine „unsicher“ mehr. VM-Skriptzeiger/Zeitgeber wieder exakt in allen regulären Aktionen.
+- **Fehler (70) nach Ursache:** ~26 in 5 Aktionen, in denen die Gegner mehrfach (bzw. beim Drehen überhaupt) gezogen haben (23–49 Zufallswerte); ~21 Nachtgeist: nach dem Wiedererscheinen zieht Befehl 16 zwar eine Richtung, der Geist bleibt aber auf dem Erscheinungsfeld mit gleichem Blick (alle Fälle); ~18 Begehbarkeit (Blobs, Minotauren, Kürbis): meist rückten Gegner in Felder nach, die ein Gegner mit kleinerer Platznummer in derselben Aktion frei gemacht hatte; ~5 Nachtgeist auf 26,37 (außerhalb des Raums?) bewegt sich nicht.
+- **Umgesetzt:** Nachtgeist nach Erscheinen bleibt stehen; Gegner werden der Reihe nach aufgelöst mit fortgeschriebener Belegung (frei gewordene/neu belegte Felder, Maxims altes Feld frei); Aktionen mit Mehrfachzug werden erkannt (`M.extra_ticks`, Gegner mit Zeitgeber ≥ 2) und nicht gewertet (erkennt 5 der Aufzeichnung); Protokoll schreibt Aktorkasten, Teleportziel und Umschaltbyte mit. Simulation mit echten ROM-Skripten bestätigt den VM-Pfad. Sicherung `local_audit/stand_vor_belegung_20261204`.
+- **Offen:** Ursache der Mehrfachzüge (längeres Drücken? Drehen mit R löste hier Gegnerzüge aus – widerspricht [DE 29.11.] nur scheinbar, falls die Taste kurz ohne R ankam); Kasten-/Raumgrenze bei Schritten; Teleport-Ziel mit Bot-Begehbarkeit noch unbestätigt.
+
+## Nachtrag 106 (04.12.2026): Gegner-Begehbarkeit wie im Spiel, Goldgolem-Befehle
+
+- **[DE Lauf manuell_222726, Schatzraum, neue Version, 51 Aktionen]** 699 von 714 Vorhersagen richtig (98 %), keine Mehrfachzüge. Rest: Nachtgeister auf 26,37 (8, bleiben fast immer stehen), Blobs (6, meist „bleibt“ vorhergesagt, läuft aber), ein Minotaurus in anderem Raum (1).
+- **[DE Lauf manuell_223040, Ebene 64, 3 Drachen + Goldgolem, alte Version]** 503/545 (92 %); Fehler fast nur Goldgolem (Muster 1D, Befehle 3C/3D/0C/1A unbekannt) und Folgefehler.
+- **Begehbarkeit [US-Decomp actor_action.c D350, field_indexed_probes.c D8AB–D913, actor_movement.c FB71]:** Gegnerschritt = (1) Aktorkasten (hoch y-1≥min_y, runter max_y-2≥y, links x-1≥min_x, rechts max_x-2≥x, Koordinate 0 sperrt); (2) Feldart der Kachel am Ziel (Zellwort 7F:(Basis[7F:D008+(7E:05AA)]+2·(y·B+x)) & 3FF, Byte bei 7F:(Wort+(7F:D03E))) muss 0, 1 oder 7 sein – vermutlich deshalb keine Türen/Eingänge (Nutzerhinweis: Teleporter dürfen dorthin); (3) Attributbits 7E:4000 je Richtung: runter Ziel&9B, hoch eigenes&10 + Ziel&8B, links eigenes&20 + Ziel&8B, rechts Ziel&AB; 2 breit (7F:E216≥2) mit Spalte x+1. Bits 04/40 sperren Gegner **nicht** (Bot sperrte sie bisher). Teleport-Lauf [CDF6] nutzt nur (3) + Höhe (Höhe nicht nachgebaut). Maxims eigener Schritt bleibt beim alten vereinfachten Modell (`player_pass`).
+- **Goldgolem (Muster 1D, DE-ROM ab 1F3):** `30 | 3D FE 01 | 3C | 09 02 02 | 22 F3 01`, bei 1FE `31 04 → 1F7`, bei 202 `0C 10 | 1A 01 | 10 | 10 | 0C 08 | 22 F7 01`. 3C = Blick +2 (im Uhrzeigersinn 0→2→4→6), hält an; 3D = Maxim in Blickrichtung (Halbebene, echt größer) → Sprung, sonst +3; 0C = Tempo 7F:E4DE; 1A = 7E:1291. **Mit Tempo 0x10 läuft das Skript nach einem Schritt in derselben Aktion noch einmal** (Zug 81: zwei Schritte 37,18→36,17, Zeiger 206→208) – `M.vm_fast`.
+- **Prüfung:** Skriptzeiger/Zeitgeber exakt in 73/76 (Drachenraum; Rest Doppelzüge und ein B ohne Gegnerzug), 50/51 und 162/171 (Rest Mehrfachzüge). Protokoll schreibt je Gegner `z` = erlaubte Schritte U/D/L/R (klein = gesperrt) mit Feldart und `a` = eigenes Attributbyte. Tests ergänzt (613 OK). Sicherung `local_audit/stand_vor_begehbarkeit_20261204`.
+- **Offen:** Bestätigung der Feldart-Regel im Spiel (neues `z`-Feld); B-Druck ohne Gegnerzug (Zug 59, Drachenraum) erkennen; Einbau in die Routenplanung des Bots.
+
+## Nachtrag 107 (04.12.2026): Schatz- und Drachenraum mit neuer Begehbarkeit
+
+- **[DE Lauf manuell_225919, Schatzraum 69 + Drachenraum 37 Aktionen]** **1187 von 1190 Vorhersagen richtig (99,7 %)**; Drachenraum mit Goldgolem 252/252.
+- **Rest (3):** (1) Minotaurus 25,52 schläft im Nachbarraum ein – Befehl 30 [US-Decomp CBB7] liest das obere Byte des Zellworts 7F:(Basis+2·(y·B+x)+1), `&30 == 30` → Flag 0736|40, Zeiger bleibt; jetzt nachgebaut (`ctx.dormant`). (2) Minotaurus läuft auf das Feld, auf dem der Kürbis in derselben Aktion wieder erscheint → Erscheinen belegt das Feld in dieser Aktion nicht mehr. (3) Blob 27,27 will runter, bleibt aber stehen, obwohl das Feld laut Attributen frei ist – Vermutung: ein Gegner mit Breite ≥2 [7F:E216 als Kollisionsbreite, Decomp D87D/SecondaryOccupancy] belegt beim Schritt zwei Spalten; Protokoll schreibt jetzt `w` = 7F:E216 mit, ungeklärt.
+- Tests 614 OK. Sicherung des Zwischenstands `local_audit/stand_vor_begehbarkeit_20261204/lufia_gegner_vorhersage_nach106.lua`.
+
+## Nachtrag 108 (05.12.2026): Gemeinsame Gegner-VM für Testskript und Bot, Rückblick über 8 Züge
+
+- **Nutzerplan Schritte 1+2** (3–5 noch offen: Ausweichen mit zeitabhängigen Hindernissen, Rückenangriffe beim Farmen, Speicherstand-Tests). Sicherung `local_audit/stand_vor_enemy_vm_20261204` (Testskript, Bot, Bewegungsmodell, Tests, dieser Stand).
+- **Neues Modul `Lua Skripte/lufia_enemy_vm.lua`** (ohne BizHawk testbar, ROM-Skripte nur zur Laufzeit gelesen): ganze Aktion für alle Gegner in Platzreihenfolge mit gemeinsamer Zufallsreihe, fortgeschriebener Belegung und Vorausschau `M.forecast(welt, schritte)` über beliebig viele Aktionen Maxims (Welt wird kopiert, Karte als Schnappschuss).
+  - Befehle: 00–03, 08, 09, 0A/17, 0B, 0C, 0D/0E, 10, 11/13, 12, 15/3E (Steuerkreuz-Tabellen DE-ROM 83:D449/83:D459), 16, 18, 19, 1A (Freilauf 7E:1291), 1B, 1D, 1F, 20 (Vergleichsarten DE-ROM 83:D212), 22, 25–27 (Datensätze 7F:E5A6+k·0x28), 28, 29, 2A, 30, 31, 32/33, 34/35, 36/37, 38, 39/3A, 3B, 3C, 3D, 3F (Teleport hinter Maxim), 40–43, 44/45, 46 (Wandfolger), 48 u. a.; unbekannte Befehle → Gegner „unsicher“, danach Zufall verloren. Herkunft je Befehl im Modul (D = in DE-Läufen gesehen, R = nur US-Decomp, Länge an der DE-ROM geprüft).
+  - **[DE gemessen 225919 Zug 1]** Gegner mit Flag 0736|40 laufen gar nicht (auch kein Zeitgeber), auch wenn ihr Zeiger nicht auf Befehl 30 steht.
+  - **[US-Decomp D350]** Aktion ≥4 oder Zustand&0x28 → Nebenskript; sonst Schritt nur bei Kasten- und Feldart-Prüfung, sonst bleibt auch der Blick. Attributsperre (D89E) dreht dagegen den Blick. Bei 0,0 (verschwunden) scheitert jeder Schritt am Kasten → „Schritt nach dem Erscheinen bleibt stehen“ erklärt.
+  - Breite: 7F:E216≥2 prüft und belegt Spalte x+1 (Bilder 71–73 belegen nicht, FA3F).
+- **Nachgespielt (Protokolle ohne Karte, Ersatzkarte aus z-Feld):** 225919 Skriptzeiger/Zeitgeber 1175/1176, Lagen 674/685; Zufallsmenge 82/102 – Rest Teleports (brauchen die echte Karte), Mehrfachzüge alter Protokolle und Zug 59 (B ohne Gegnerzug). Blob Platz 11 (Muster 0B) passt durchgehend zu „2 breit“ – wäre die Lösung des Rätsels aus Nachtrag 107 (3); Bestätigung über das `w`-Feld im nächsten Lauf.
+- **Testskript:** Modus manuell rechnet jetzt mit der VM (Welt im selben Bild gelesen); Bewertung mit Maxims echtem Zielfeld nachgerechnet; alter Weg (M.vm_run + Bot-Modell) bleibt als Ersatz, wenn das Modul fehlt oder die ROM nicht lesbar ist. `z`-Feld kommt aus der VM. Neue CSV-Spalten `vm_zeiger` (Zufallszeiger Soll/Ist), `vm_hinweis` (Abweichungen, unbekannte Befehle, „Schlag ohne Gegnerzug“), `rueckblick` (je k: richtig/gewertet, u = unsicher davon ok, z+/z− Zeiger). Spalte `modell` zeigt je Gegner `v<Bytes>`.
+  - **Rückblick:** nach jedem gewerteten Zug: hätte die VM vor k=1..8 Zügen mit Maxims echten Aktionen diese Lage vorhergesagt? Anzeige im Fenster unten („+1: 100% … +8: …“). Kette beginnt neu bei nicht gewerteten Zügen, Kampf, Neuladen.
+  - **Schlag ohne Gegnerzug:** `M.extra_ticks` meldet jetzt `'mehr'`/`'keine'`; B ohne jede Änderung (Zeiger, Zeitgeber, Skriptzeiger, Lagen), obwohl die VM etwas erwartet → nicht gewertet, Kette läuft als „ohne Zug-Marke“ weiter. Schritt gegen die Wand: Ergebnis „unsicher“ (ob dabei eine Zug-Marke kommt, ist offen; Rückblick zählt „davon ok“).
+- **Bot (nur beobachtend, `CFG.EVM_LOG`, Entscheidungen unverändert):** je Wegentscheidung mit Gegner ≤ 7 Felder Welt lesen; bei der nächsten Entscheidung Aktion aus Maxims Lage ableiten (1 Feld = Schritt, `swing_once` = Schlag) und Vorhersage über 1..6 Aktionen prüfen. Ereignisse `evm_floor` (je Etage k1..k6, Zeiger, Kampf mit/ohne vorhergesagten Kontakt), `evm_miss` (max. 8 je Etage), `evm_unknown` (erster Fall je unbekanntem Befehl); Zeit im Leistungsprotokoll unter `evm`.
+- **Prüfung:** Tests 631 OK (+17 `tests/test_enemy_vm.py`, nur selbstgebaute Skripte). Attrappe (Gegner bewegt durch die VM selbst, echte ROM-Skripte lokal): 17 Züge 100 %, Rückblick +1..+8 100 %; eingebauter Fehler (ein Gegner ausgelassen) → genau dieser Zug „Zeiger soll 20 ist 19“, 3 Gegner falsch, +1 danach sofort wieder richtig; B ohne Änderung → erkannt, Kette bleibt 100 %. Bot-Beobachter isoliert: Fehler erkannt (3 `evm_miss`), Kampf gezählt, Etagenbericht.
+- **Offen:** echter Lauf (Rückblick-Werte, `w` Platz 11, Teleports mit echter Karte), Lesezeit der Karte im Bot (Perf `evm`), Schritte 3–5.
+
+## Nachtrag 109 (05.12.2026): VM-Ausweichen, Erstschlag-Anlauf, Läufe ab Schnellspeicher F1
+
+- **[Nutzer, Testskript-Lauf 05.12.]** Vorhersage „immer 100 %“; einmal 4 Fehler nach zwei schnell hintereinander gedrückten Tasten (zwei Aktionen in einem Auswertefenster, kein Modellfehler). Auftrag: Vorhersage in den Bot (Ausweichen präziser), optional „Kämpfe möglichst von hinten beginnen“ (Hydra-/Krebssteine farmen), Läufe ab F1 (2 Todeswaffen, ~Etage 58–60) bis Etage 99, unvermeidbare Gegner entschlossen bekämpfen (Todeswaffen Maxim/Artea – Kampfsteuerung bevorzugt Todeswaffen-Angriffe schon seit 03.12.). Sicherung `local_audit/stand_vor_vm_ausweichen_20261205`.
+- **`M.plan` (lufia_enemy_vm.lua):** Baumsuche über alle Folgen aus 4 Schritten + Schlag/Warten mit der exakten VM; Kontakt = nach der Aktion Gegner direkt neben Maxim, Klasse aus den Blicken (7F nur bei geradem Anlauf in den Rücken); Kosten wie das alte Modell (Kampf + Überraschungsgewicht), Wunschkontakte je Klasse, Nähe zu „unsicheren“ Gegnern, Abstand halten am Folgenende; `only_want` = beschnittene tiefere Suche nach einem Wunschkontakt. Kartenzellen/Feldarten je Etage zwischengespeichert (`io.map_key`). Offline gemessen (12 wache Gegner, echte ROM-Skripte): H=4 ~70 ms, H=5 ~0,5 s.
+- **Bot (`CFG.DODGE_VM`, Rückfall altes Modell):** wacher Gegner (oder Erscheinungsziel eines verschwundenen) ≤ 6 Felder → Planung; abweichen, wenn die Alternative ≥ 0,2 besser ist. Sagt die VM für den gewählten Schritt keinen Kampf voraus, sperren Tödlich-/Zwei-Trupp-Wache ihn nicht mehr. Pendelschutz-Stufen nach Aktionen ohne Fortschritt (N=6): bis 2N Angriff auf den Gegner im Weg nur von hinten (7F), danach auch 3F; bis 4N weicht Maxim einem vorhergesagten Kampf weiter aus, danach kämpft er (`vm_give_up`). Ereignisse `dodge_vm`, `engage_vm`, `vm_give_up`; Zeit `vmplan` im Leistungsprotokoll.
+- **`CFG.FIRST_STRIKE`:** Jagdziele nur im geraden Anlauf in den Rücken (Suche 5 Aktionen tief), nach 20 Jagdzügen auch 3F; ungewollte Klassen mit dem Ziel werden gemieden; unvermeidbare Kämpfe mit Überraschungsgewicht 4. **`CFG.FARM_IN_DEEP`:** Farmziele auch im Tiefenmodus (Hydras weiter nur mit Eiszauber, 2 Todeswaffen, vollen KP).
+- **Attrappe (Bot-Code ausgeschnitten, Gegner mit echten ROM-Skripten, 4–7 Gegner im Raum, gleicher Start):** Weg zur Treppe, 60 Räume: ohne Ausweichen 53 Kämpfe/7 am Ziel/1× 7F; mit VM 40 Kämpfe/16 am Ziel/4 Zeitlimit, Klassen 12× 7F, 15× 3F, 12× normal, 1× BF (ohne: 34 normal, 11 BF). Jagd, 40 Räume: 7F 10 statt 2, 3F 10 statt 6, BF/80 2 statt 10 (Verfolger schauen Maxim immer an → kein Rückenangriff möglich).
+- **Läufe ab Schnellspeicher:** `lufia_rl_episoden.lua` `START_SLOT` (Umgebung `LUFIA_START_SLOT`), jeder Lauf lädt den Slot; nach Niederlage kein Rückweg (auch nicht bei `START_ETAGE`; Endlos-Stand bleibt unberührt). Einstellungsfenster: Start „Schnellspeicher F1…F9“, Schalter „Präzises Ausweichen“, „Kämpfe möglichst von hinten beginnen“, „Steine auch im Tiefenmodus farmen“. `Ab_F1_starten.bat` (Standard 10 Läufe). Profil `einstellungen.txt`: F1_bis99_VM, Ausweichen an, Flucht vor tödlichen Trupps **aus** (Nutzer: entschlossen kämpfen), Tiefenmodus ab 60.
+- Tests 636 OK (+4 Planung, +1 Schnellspeicher-Start). Läufe ab F1 zählen nicht als Rekord (nur ab Etage 1).
+- **Offen:** echte Läufe (Kampfzahl je Etage, `dodge_vm`/`engage_vm`, Zeit `vmplan`), Erstschlag-Quote im Spiel (`contact_facing`), ob Schlagen gegen die Wand/„Warten“ (B) in der Tiefe zu oft eingesetzt wird.
+
+## Nachtrag 110 (05.12.2026): Serie F1 ausgewertet, Stufen a/b/c, Dekarschwert-Schutz, Serienanzeige
+
+- **Serie „F1_bis99_VM“ (10 Läufe ab F1 = Etage 57, Level 29):** erreicht 91, 74, 91, 71, 93, 59, 67, 73, 79, 74 (Median 74, bester 93; kein Rekord, Start ab Speicherstand). 131 Kämpfe: 20 Erstschlag (15 %), 102 normal, 9 überrascht. 9 von 10 Todeskämpfen begannen **normal** (nur Lauf 3 überrascht); Erzunhold (Art 23) beendete 4 Läufe (73–79), Golddrachen (163) 3. In 6 Todeskämpfen richtete die Gruppe 0–181 Schaden an (Flächenangriffe bis 97 % Gruppen-KP). Level am Ende 31–44. Dekarschwert 2/10 (Etage 58 bzw. 68). Fluchheiler in allen Läufen ab Start im Beutel. Auswertung: `local_audit/auswertung_serie_F1_20261205.html` (lokal, nicht im Repo; Kontaktklasse aus `battle_start contact=`, Ausgang aus `opening` 1/2/3 = Erstschlag/überrascht/normal, Level aus `rl/session_20261205_113207`).
+- **Ursachen [DE, Ereignisprotokolle]:** (1) Paraklotz Etage 58 (Lauf 1): VM-Ausweichen vor einem Gegner im Weg → alter Schleifenschutz hielt das Pendeln für eine Schleife → `hunt.off` für die ganze Etage. (2) Lauf 3, Etage 91: `engage_vm` fand mehrfach einen 7F-Anlauf (teils 1 Schritt), die Tödlich-Wache sperrte ihn 10×; danach zog das normale Ausweichen den Anlauf zurück → Kontakt BF → überrascht → Tod. (3) Lauf 3: `capsule_fed item=84 Dekarschwert surplus=1` auf Etage 89 (Schutz kannte nur blaue Items + Prioritätsitems).
+- **Stufen a/b/c [Nutzer 05.12.: „a) ausweichen, b) von hinten angreifen, c) reinlaufen und kämpfen, möglichst nicht überrascht“]** in `dodge_vm`: Zähler = Entscheidungen mit störendem Gegner ohne neuen Bestabstand (N=6). a) bis N ausweichen; a2) bis N+3 Kante zum Gegner sperren (Umweg); b) bis 2N 7F, bis 3N auch 3F (sofort b, wenn jede Folge in einen Kampf führt oder der Gegner `DODGE_VM_STILL`=4 Entscheidungen steht); begonnener Anlauf wird durchgezogen (`state.vm_commit`, max. 12 Schritte, Abbruch bei Kampf/Etage/VM sagt nein → `vm_commit_lost`); c) günstigste Kontaktklasse (höchstens N Umweg-/Warteschritte), sonst hineinlaufen. Geplanter Kontakt gibt `'engage'` zurück. Ereignis `vm_mode`.
+- **Altlasten aus:** `VM_REPLACES_GUARDS` – Tödlich-/Zwei-Trupp-Wache nur noch ohne VM. Schleifenschutz schaltet das VM-Ausweichen nicht mehr ab und pausiert die Jagd nur 30 Aktionen (nach 3 Pausen Etage aus); ≤ 3 Felder vor der Treppe zählt die Pause nicht (Klötze noch holen).
+- **Kapsel-Schutz:** alle Checklisten-IDs (Dekarschwert, Todeswaffen, Finisher-Gruppen inkl. Kombi-Teile) + Fluchheiler 0x02C werden nie verfüttert.
+- **Serienanzeige:** `RL_Datensammlung_starten.bat` setzt `LUFIA_EPISODES`; Monitor zeigt „Serie: Lauf n/N“ rechts in der Laufzeile.
+- Profil `einstellungen.txt`: LABEL F1_bis99_ABC, MULTI_GUARD/DEADLY_GUARD false (wirken mit VM ohnehin nicht). Test `test_rl_bridge.run_scene` liest die Nutzer-Einstellungsdatei nicht mehr. Attrappe (60 Räume Treppe / 40 Jagd) gleichwertig zu Nachtrag 109 (B: 42 Kämpfe, 15 am Ziel, 9× 7F, 17× 3F, 14 normal, 2 BF; Jagd unverändert 10× 7F). Tests 642 OK (+6 `test_abc_modus.py`). Sicherung `local_audit/stand_vor_abc_modus_20261205`.
+- **Offen:** Kampfseite – normale Kämpfe gegen Erzunhold/Golddrachen gehen verloren (Gruppe kommt kaum zum Zug); Abaddon (Zap) wird nicht protokolliert.
+
+## Nachtrag 111 (05.12.2026): Serie F1 #2 – 6/10 Abbrüche durch Pendeln behoben
+
+**Befund (Serie 2, F1, Profil F1_bis99_ABC):** Etagen 58, 62, 64, 65, 66, 79, 67, 63, 60, 64. 6 von 10 Läufen
+endeten mit „Festgelaufen (Schleifenschutz)“ (`navigation_exhausted` → `stop_error`), alle durch Pendeln in `dodge_vm`:
+- Anlauf von hinten (`vm_commit`) wurde neu geplant und wechselte die Richtung (A-B-A), Gegner verhielt sich anders als vorhergesagt.
+- Stufe b „sicherheit“: vor stillstehendem/schlafendem Gegner im Gang endlos zurück und wieder vor.
+- Stufe c „kampf_klasse“ zog sich mehrfach zurück.
+- Ursache dahinter: Nachtrag 110 hatte beim Schleifenschutz das Aussetzen des Ausweichens für die VM abgeschaltet, ohne eigenen Ausweg.
+
+Kämpfe Serie 2: 47 (12 Erstschlag = 26 %, 3 überrascht = 6 %, 32 normal) gegenüber Serie 1: 131 (15 % / 7 % / 78 %).
+Tode: Glotzer (überrascht, Kontakt 80 beim Ausweichen von hinten eingeholt), Goldgolem (trotz Erstschlag, 1 Flächenangriff,
+0 Schaden ausgeteilt), Erzunhold (normal).
+
+**Korrekturen (`lufia_ahnenhoehlen_bot_v1_7_9.lua`):**
+- Anlauf verloren, wenn er `DODGE_VM_COMMIT_SLACK`=3 Schritte länger dauert als geplant oder Maxim ein Feld zum 3. Mal betritt;
+  Gegner dann `DODGE_VM_ENGAGE_BAN`=40 Aktionen nicht mehr anlaufen (`state.engage_ban`, auch für die Jagd).
+- Schleifenschutz mit VM: Anlauf vergessen + Gegner sperren + `DODGE_VM_FORCE_C`=15 Aktionen direkt Stufe c;
+  ab dem 2. Erholungsversuch zusätzlich wie früher `dodge_pause_until` (sicherer Ausweg vor dem Abbruch).
+- Stufe b: Sicherheits-Rückschritt nicht bei stillstehendem Gegner.
+- Etagenwechsel setzt `engage_ban` und `vm_force_c_until` zurück.
+
+**Attrappe (60 Räume):** Weg zur Treppe vorher 42 Kämpfe/15 Ziel/**3 Zeitüberschreitungen**, jetzt 43/17/**0**
+(7F 9→5, BF 2→5); Jagd unverändert (14×7F). Zwei verworfene Varianten (Kampfklasse nur mit Kontakt, Sicherheit nur bis 2N)
+kosteten Erstschläge. Tests: 643 OK (`test_pendulum_breakers_after_series_2`). Sicherung: `local_audit/stand_vor_pendelfix_20261205/`.
+
+**Offen:** Kampfseite (Erstschlag gegen Goldgolem ohne Schaden; Erzunhold), Ausweichen vor verfolgenden Gegnern (Rücken frei).
+
+## Nachtrag 112 (05.12.2026): Serie F1 #3 ausgewertet, Ausweichregeln des Nutzers, Zauber statt Blocken
+
+**Serie 3** (nach Nachtrag 111, 10 Läufe ab F1/Etage 57): 68, 68, 63, 74, 90, 94, 82, 68, 79, 63 (Median 71; Serie 1: 74).
+0 Schleifenschutz-Abbrüche. 174 Kämpfe (0,92/Etage; Serie 1: 0,62), Erstschlag 32 % (Serie 1: 15 %), überrascht 6 %.
+7F (Rücken) 33/33 Erstschlag; 3F (Seite) 22 Erstschlag/19 normal/nie überrascht; BF (Gegner in unsere Seite) 7/16 überrascht.
+Kampfanlass: Stufe c 57, Stufe b 50, Jagd 27, beim Ausweichen erwischt 32 (6 von 10 Toden). Stufe b wurde 87× nur wegen
+„steht_still“ ausgelöst. Doppelkämpfe (0 Schritte dazwischen): S1 4, S3 1, keiner tödlich.
+
+**Kontaktklassen (aus `contact_class`):** 7F = Maxim läuft dem Gegner in den Rücken; 3F = Maxim trifft die Seite (oder Gegner
+mit Rücken, Maxim seitlich); normal = von vorne/Rücken an Rücken/beide seitlich; BF = Gegner läuft Maxim in die Seite;
+80 = Gegner trifft Maxim von hinten.
+
+**Regeln [Nutzer 05.12.]:** Allen Gegnern ausweichen außer Jagdzielen (Klötze; Stein-Gegner nach HUNT_DROP_TARGETS,
+unverändert). Kämpfen nur, wenn ein Gegner den einzigen Weg versperrt (z. B. Zyklop in der Tür, Blick zu uns – dann
+kein Erstschlag möglich) oder Maxim eingekesselt ist; dann Erstschlag versuchen (Rücken, sonst Seite). Immun gegen
+Sofort-Tod [Nutzer, deckt sich mit Referenztabelle]: Höllenbote (=Leech, 121), Geisterkahn, Hades, Nosferato, Klötze.
+
+**Umsetzung `dodge_vm`:**
+- `blocks_path(slot)`: Ziel unerreichbar, wenn Gegnerfeld + Kontaktfelder (breite Gegner: 2 Spalten) gemieden werden.
+- `esc = unavoidable or blocking`; nur dann sofort Stufe b. „steht still“ allein eskaliert nicht mehr.
+- Neue Stufe a3 „geduld“ (bis `DODGE_VM_PATIENCE`=4 × N Entscheidungen): sicher warten, sonst sicher ausweichen.
+- Stufe b mit eigenem Zähler `pr.b` (höchstens 2N): 7F, ab N Versuchen/eingekesselt/stillstehend auch 3F;
+  versperrt + stillstehend ohne Anlauf -> sofort Stufe c. Bei nicht versperrendem Weg keine immunen Mit-Gegner anlaufen.
+- Schleifenschutz-Zwang (`forced`) überspringt a/a2/a3/b.
+
+**Kampf (`lufia_battle_control.lua`):** Todeswaffen-Träger gegen nur immune Gegner: `pick_weak_spell` – Zauber gegen
+Elementschwäche (mittlerer Faktor > 1) zuerst, davon der stärkste (Zauberstärke × Faktor); reicht es nur ohne
+Heilreserve, trotzdem zaubern; Blocken nur ohne bezahlbaren Zauber. Serie 3, Höllenbote Etage 68: Maxim und Artea
+blockten jede Runde (Artea 18 MP, Reserve Stärker 8 MP). Nur Zauber auf alle (Zielwahl 0x81 belegt); Einzelzauber
+nicht eingebaut (Menüablauf unbelegt).
+
+**Attrappe (60 Räume):** Weg zur Treppe 43 Kämpfe/17 Ziel/0 Zeit -> 39/20/1; BF 5->2, 7F 5->6; Jagd unverändert.
+Tests: 649 OK (`test_rules_after_series_3`, `test_deadly_weapon_casts_instead_of_blocking`,
+`test_deadly_weapon_casts_without_heal_reserve_against_immune`, `test_deadly_weapon_prefers_weakness_spell_against_immune`).
+Sicherung: `local_audit/stand_vor_ausweichregeln_20261205/`.
+
+**Offen:** Kontakte beim Ausweichen trotz Vorhersage „kein Kontakt“ (6 Tode in S3) genauer untersuchen.
+
+## Nachtrag 113 (05.12.2026): Serie F1 #4, Zaubersirup abgewertet, Flucht wenn nur Guy/Dekar leben
+
+**Serie 4** (Regeln aus Nachtrag 112): 94, 61, 75, 69, 60, 70, 95, 66, 85, 74 (Median 72, Mittel 74,9; S1 74/77,2).
+162 Kämpfe (0,86/Etage), Erstschlag 32 %, **überrascht 1 %** (S1 6 %, S3 5 %). Tode: 8 normal, 1 Erstschlag, 1 überrascht.
+4 von 10 Toden gegen Trupps mit immunen Arten (Höllenbote/Nosferato/Hades). Todeswaffen-Träger zauberten jetzt
+(84× Zauber, 6× Blocken; meist „Drache“). Lauf 1 (94): Schatzraum mit Drachen [Nutzer: Lauf sonst „top“].
+
+**Zaubersirup [Nutzer]:** später höchstens 1/5 eines Heilsirups. `lufia_loot_values.lua` `mp_item_late`
+(ab Etage 40, Faktor 28/55 für IDs 5/6/7): Zaubersirup 55 -> 28, Zaubertrank 35 -> 18, Zauberkrug 25 -> 13.
+Nachschub-Regel in Notlagen (MP-Items mit Heilkundigem) unverändert.
+
+**Flucht, wenn nur Guy/Dekar leben [Nutzer]:** `FLEE_LONELY=true`, `FLEE_LONELY_FROM=60` (unabhängig von FLEE_DEADLY).
+Zu Beginn jeder Kampfrunde ab Runde 2: leben nur Guy (2) und/oder Dekar (5) und ist jemand gefallen -> `fleeing=true`;
+vorhandener Fluchtweg (B am Rad der ersten Eingabe, Unten halten + A; Nutzer-Menüfolge), höchstens FLEE_MAX_TRIES,
+danach wie nach jeder Flucht Rückzug/Beleben/Heilen. Ereignis `flee_decision reason=lonely`.
+
+Tests 651 OK (`test_magic_syrup_is_worth_at_most_a_fifth_of_miracle_later`, `test_flee_when_only_guy_or_dekar_alive`).
+Keine eigene Sicherung vor dieser Änderung; rückgängig: Block `mp_item_late` in lufia_loot_values.lua, zwei Zeilen `ml` in M.value (lufia_loot.lua), Block `FLEE_LONELY` in CFG und Rundenschleife.
+
+**Später [Nutzer, erst definieren, wenn der Bot dorthin kommt]:** Zornpunkte farmen (ca. Etage 95–98); Etage 99:
+Vorbereitung auf den Endkampf und Boss.
+
+## Nachtrag 114 (05.12.2026): Schleifenschutz hält sich heraus, solange die VM ausweicht
+
+**Analyse 30 Läufe (S1, S3, S4):** Tod je Kampf nach Etagen: 60–69 10/207 (5 %), 70–79 11/92 (12 %), 80–89 3/46 (7 %),
+90+ 7/20 (35 %). Trupps mit immunen Arten: 8 Tode in 28 Kämpfen (29 %). Gefährlichste Arten: Erzunhold 7/19,
+Höllenbote 6/13, Golddrachen 5/14.
+
+**Befund S4:** 55 Kämpfe in Stufe c (6 Tode) und 49 in Stufe b (2 Tode). 40 von 65 Stufe-c-Eintritten folgten auf
+`navigation_recovery`: Beim Ausweichen pendelt Maxim (Ausweichschritt, Wegsuche zurück, wieder ausweichen), der
+Schleifenschutz erkennt nach 6 Feldwechseln eine Schleife und Nachtrag 111 erzwang dann 15 Aktionen Stufe c –
+bevor Stufe b einen Erstschlag versuchen konnte. Attrappe mit nachgebauter Schleifenerkennung: 80 Auslöser in 60 Räumen,
+meist bei „kontakt|umweg“ (Stufe a/a2).
+
+**Verworfen:** „statt zurück aufs vorige Feld sicher warten“ – Attrappe 93 statt 80 Auslöser, weniger Ziele.
+
+**Umsetzung:** `vm_busy` an der Aufrufstelle des Schleifenschutzes: letzte VM-Ausweich-Entscheidung höchstens
+`DODGE_VM_GUARD_GAP`=4 Aktionen her, Stufenzähler noch nicht ausgeschöpft (since < (PATIENCE+3)·N, pr.b < 2N), kein
+Zwang aktiv, höchstens `DODGE_VM_GUARD_SKIPS_MAX`=150 je Etage -> Verlauf des Schleifenschutzes zurücksetzen (keine
+Erkennung). Warten zählt für ihn ohnehin nicht als Feldwechsel. Greift er doch: in Stufe c zuerst bis zu
+`DODGE_VM_FORCED_WAITS`=8 Mal sicher warten (Stufe `cw`), dann hineinlaufen. Etagenwechsel setzt alles zurück.
+Ausweichen selbst unverändert (Attrappe identisch: 39/20/1, Jagd 15×7F). Tests 652 OK
+(`test_loop_guard_stays_out_while_vm_escalates`). Sicherung: `local_audit/stand_vor_pendel_warten_20261205/`.
+
+**Weitere Hebel (noch nicht umgesetzt, Nutzer entscheidet):** Flucht vor Trupps mit immunen Arten bzw. bekannten Killern
+ab Etage ~70; Schatzräume auf tiefen Etagen meiden.
+
+## Nachtrag 115 (05.12.2026): Serie 5 – Lauf 9 erreicht Etage 99; Endkampf-Speicherstand, Flucht, Heilsirup, Fran
+
+**Serie 5** (Nachtrag 114): 68, 68, 61 (Schleifenschutz, Ziel Truhe↔Treppe), 84, 69, 69, 65, 79, **99**, Lauf 10.
+Lauf 9 [Nutzer sah zu]: Etage 99 erreicht (RAM 7F:E696 = 99), dort „Dialog oder Menü blieb offen“, Serie lud neu.
+Endstand: alle vier Lv 42, Artea MP 138/337, Maxim 120/210, **kein Dekarschwert** (Checkliste dekarschwert=0).
+
+**Etagenzählung:** Spielanzeige = RAM 7F:E696 [Nutzer: Speicherstand „auf 58“ = RAM 58; Lauf 9 endete bei RAM 99].
+Der Bot rechnet intern RAM−1 (`dungeon_floor_now`, `lauf_uebersicht.csv`, Auswertungen). Neue Regeln dieses
+Nachtrags nutzen RAM direkt: BOSS_SAVE_FLOOR, FLEE_IMMUNE_FROM, FLEE_LONELY_FROM, HEAL_TILE_SAFE_FROM. Alte Schwellen
+(DEEP_FROM, Loot-Etagen u. a.) unverändert in Bot-Zählung – offen, ob vereinheitlichen.
+
+**Umsetzung [Nutzer 05.12.]:**
+1. Endkampf-Speicherstand: Beim Laden von RAM 98 und 99 je `savestate.save` in den BizHawk-State-Ordner
+   (`Lufia (Germany).Boss_Etage<N>_<Zeit>.State`, nicht im Repo), Ereignis `boss_save`. Auf 99 danach
+   `error('Endetage erreicht …')` -> Grund „Endetage erreicht (Speicherstand für den Endkampf)“; Episodenlauf beendet
+   die Serie (`row.status='endetage'`, `client.pause`). Prüfung oben in der Hauptschleife vor der Feldsteuerungs-Prüfung.
+2. Flucht „nur Guy/Dekar“: `flee_attempt` verlangte Eingabeschritt 0 – bei gefallener erster Figur beginnt die Runde
+   bei der ersten lebenden (Serie 5: step=2/3, alle Versuche übersprungen). Jetzt Schritt = erste lebende Figur.
+3. Flucht vor immunen Trupps ab RAM 68 (`FLEE_IMMUNE`), nur mit ≥2 angelegten Todeswaffen [Nutzer: die Regeln für tiefe
+   Etagen beruhen darauf]; danach Trupp 200 Aktionen nicht anlaufen. Aussichtslos (gleicher Trupp/gleiche Stelle,
+   kein Wegkommen, 4 Fluchten/Etage, Flucht 3× misslungen) -> `state.force_allout` -> `ctx.force_allout` -> allout.
+4. Vorbeugende Gruppenheilung (`preheal_immune`): Runde 1, immune Art mit AGL > AGL des Zaubernden
+   (Höllenbote 220, Hades 156; Artea ~143), stärkste bezahlbare Gruppenheilung aus HEAL_ALL; Artea bevorzugt, Maxim nur,
+   wenn Artea nicht kann. Valor nicht genutzt [Nutzer: Valor auf alle heilt 500/Ziel, belebt nur selten; Zielwahl-Menü
+   für Valor auf alle unbelegt]. **Korrigiert in Nachtrag 116**: Valor geht im Menü genau wie Champion [Nutzer].
+5. Heilsirup füllt MP (`MIRACLE_MP_BELOW`=0,20, `MIRACLE_MP_MIN_STOCK`=4): nur ohne Gefallene und ohne Item 5/6/7.
+6. Fran: Start mitten in der Höhle (RAM > 2) -> Kapselmonster aus dem Speicherstand behalten, nicht auslosen.
+7. Ohrring (0x146): ROM-Platz 5 (Ring) korrekt erkannt, Trägermaske 18 = nur Selan/Tia -> niemand in der Gruppe kann
+   ihn tragen; keine Änderung.
+8. Heilfeld ab RAM 31 nur ohne wachen Gegner ≤2 Felder am Weg und nur, wenn kein Heilzauber bezahlbar ist
+   (Ereignis `heal_tile_skipped`); Etage 1–30 wie bisher.
+9. Lauf 9, Etage 85 (Bot-Zählung 84): 4 Kämpfe/85 Truhenschritte für einen Kristallstab (Prioritätsliste „empfohlene
+   Waffen“ 13+–29+). `priority_until` = 40 für diese fünf Waffen.
+
+Tests 665 OK (neu u. a. `test_preheal_in_round_one_against_faster_immune_enemies`, `test_forced_allout_when_flight_is_hopeless`,
+`test_miracle_refills_mp_of_empty_healer`, `test_boss_savestate_and_series_stop`, `test_flee_starts_at_first_living_member`,
+`test_recommended_mid_game_weapon_loses_priority_deep`). Sicherung: `local_audit/stand_vor_bosspaket_20261205/`.
+
+**Offen:** Ziel-Pendeln Truhe↔Treppe (Serie 5 Lauf 3); Sonderregeln mit nur einer Todeswaffe [Nutzer: eigene Daten nötig];
+Zornpunkte-Farmen 95–98 und Endkampf (erst definieren, wenn der Bot dorthin kommt).
+
+## Nachtrag 116 (06.12.2026): Dritter Kampf → alles raushauen; Valor beim Vorheilen
+
+1. **Dritter Kampf gegen denselben Trupp** [Nutzer: „Spätestens beim dritten Kampf gegen genau denselben Trupp / Aktor /
+   Gegner, sollte der Bot ALL OUT kämpfen und nicht mehr versuchen, zu flüchten.“]: `attack_combat` zählt je Etage und
+   Feld-Slot (Kontakt-Slots aus `remember_encounter`) die Kämpfe (`state.slot_fights`, Schlüssel `Etage:Slot`). Hatte ein
+   Kontakt-Slot schon `ALLOUT_AFTER_FIGHTS = 2` Kämpfe, gilt: keine Toedlich-Flucht, keine Immun-Flucht,
+   `state.force_allout=true` (Ereignis `flee_skipped reason=third_fight`). Die Rettungsflucht „nur noch Guy/Dekar leben“
+   bleibt bewusst aktiv (Annahme, beim Nutzer nachzufragen). Grenze: Kontakt-Slots = alle aktiven Feldgegner ≤ 2 Felder,
+   ein unbeteiligter Nachbar zählt mit.
+2. **Valor beim Vorheilen** [Nutzer: „das geht genau gleich, nur dass der bot valor auswählt statt champion“]:
+   `M.PREHEAL_ALL = {Valor 0x1E 30 MP, Champion, Stärker, Strong}`, gleicher Menüweg `heal_all` (A/Up, Zauber, R bis alle
+   markiert). Nur für die vorbeugende Gruppenheilung; die übrigen Gruppenheilungen bleiben bei `M.HEAL_ALL`.
+
+Tests 670 OK (neu: `test_third_fight_against_same_group_goes_all_out`, `test_preheal_prefers_valor`,
+`test_preheal_falls_back_to_champion_without_mp_for_valor`). Sicherung: `local_audit/stand_vor_dritter_kampf_valor_20261206/`.
+Beobachten in der nächsten Serie: Ereignisse `flee_decision reason=immune`, `flee_skipped reason=third_fight|immune_hopeless`,
+`battle_plan … preheal_immune … what=Valor`.
+
+## Nachtrag 117 (06.12.2026): Serie vom 06.12. komplett gestoppt (Heilsirup-MP); Start ab 58 aufgeräumt
+
+1. **Serie 06.12. 00:32–00:43 (10 Läufe ab F1)**: alle 10 nach 0–2 min mit „Menue (Heilung/Ausruestung):
+   Sicherheitsstopp“ beendet (Etage 58–60). Ursache aus Nachtrag 115: `miracle_mp_refill` nutzt den Belebe-Ablauf, dessen
+   Wirkungsprüfung nur KP-Anstieg kannte. Artea hatte volle KP (248/248), MP 43/279 → `heal_effect_not_observed`. Der
+   Monitor zeigt, dass der Heilsirup wirkte (MP 43 → 279, Menüweg korrekt); einmal mit fehlenden KP ging es durch
+   (`revive_end used=1`). Fix: `effect_seen` zählt bei Heilsirup im Belebemodus auch MP-Anstieg (weniger Heilsirup im
+   Beutel bleibt Pflicht). Der alte Test prüfte nur `revive_start` – jetzt mit vollen KP, Ergebnis MP und Bestand geprüft
+   (schlägt mit altem Code fehl). Sicherung: `local_audit/stand_vor_heilsirup_mp_fix_20261206/`.
+2. **Start ab 58 ohne F1-Risiko** [Nutzer]: F1 (`Snes9x.QuickSave1.State`, 02.12. 22:21) byte-gleich kopiert nach
+   `BizHawk\SNES\State\Lufia (Germany).Etage58.State` (+ `.txt` floor=58, floor_raw=58), schreibgeschützt; zweite Kopie in
+   `State\Sicherung\F1_Etage58_vom_20261202.State`. Einstellungsfenster bietet „Speicherstand Etage 58 (Sicherung von F1)“;
+   `einstellungen.txt` steht darauf. Fehlt ein fest gewählter Speicherstand oder lädt er nicht, hält der Runner jetzt an
+   (vorher: normaler Einstieg ab Etage 1).
+3. **Aufgeräumt**: im Hauptordner nur noch `Einstellungen.bat`; alle anderen Start-Bats in `Werkzeuge\` (Pfade auf `..\`
+   angepasst; `Ab_F1`/`Ab_Etage70` durch das Fenster ersetzt, nur noch als Reserve). Sicherung:
+   `local_audit/stand_vor_aufraeumen_start58_20261206/`. Tests 670 OK.
+
+**Nachtrag 117a (06.12.2026, 11 Uhr)**: Die Serie ab 58 stoppte weiter nach dem Heilsirup – zweite reine KP-Prüfung in
+`verify_use` (`no_target_healing`). Jetzt zählt dort bei Heilsirup auf ein lebendes Ziel auch ein MP-Anstieg. Der Test
+aus 117 meldete schon `fault`, prüfte aber nur auf den alten Fehlertext; jetzt verlangt er ein Ergebnis ungleich `fault`
+und kein `*_fault`-Ereignis (Mock: `revived`, MP 2→100, Bestand 5→4). Einstellungsfenster: Zwei-Trupp-Schutz und
+Tödlichen-Trupps-Ausweichen entfernt (bei VM wirkungslos); „Vor tödlichen Trupps im Kampf fliehen“ umbenannt und
+erklärt. Tests 670 OK.
+
+## Nachtrag 118 (06.12.2026): Lauf bis Etage 99 mit allen neuen Regeln; Serie läuft nach Endkampf-Stand weiter; Start ab 98/99
+
+1. **Serie 06.12. 11:29 (ab Etage 58)**: Lauf 1 erreichte Etage 99 ohne Niederlage (38 Kämpfe: 15 Erstschlag, 22 normal,
+   1 überrascht). Heilsirup-MP 6× ohne Fehler; Immun-Flucht 7×; „3. Kampf → All-out“ 4× (alle gewonnen); Valor als
+   Vorheilung auf Etage 76 (Hades, BEW 156 > 152), alle 4 Ziele markiert. Endkampf-Stände `Boss_Etage98/99_20261206_*`.
+   Die Serie endete danach planmäßig – die übrigen 9 Läufe fielen aus.
+2. **Serie läuft weiter** [Nutzer]: Runner bricht bei „Endetage erreicht“ nicht mehr ab (Status `endetage`, nächster Lauf
+   lädt den Start neu). Endkampf-Stände tragen Zeitstempel → nichts wird überschrieben.
+3. **Start ab 98/99** [Nutzer]: Einstellungsfenster bietet den jeweils neuesten `Boss_Etage98/99_*.State`
+   (`LUFIA_START_DATEI`, Runner `enter_file`). Start auf 99 hält mit „Bosslogik fehlt noch“ an (`CFG.BOSS_LOGIC=false`),
+   statt ziellos auf Etage 99 zu laufen; Start auf 98 läuft normal und legt auf 99 einen neuen Endkampf-Stand an.
+4. **Endstand Etage 99** (WRAM-Abzug, Namen aus der DE-ROM lokal gelesen): kein Dekarschwert; Maxim Todesschwert (IP 255),
+   Artea Hackebeil (IP 253), Guy Riesenaxt (IP 91), Dekar Zirkonflegel (IP 0); Beutel u. a. 2 Fluchheiler, Todesrute,
+   3 Heilsirup, 11 Krafttrank. Dekarschwert-IP „Todeskuss“ = hp_half, Kosten 255 (volle Leiste) [ROM-DE/Itemdaten].
+
+Tests 671 OK. Sicherung: `local_audit/stand_vor_serie_weiter_20261206/`.
+
+## Nachtrag 119 (06.12.2026): Dekar spart Zornpunkte ab Etage 80; IP-Farm-Plan des Nutzers
+
+1. **Dekar spart IP** [Nutzer: „am besten, wenn Dekar ab Etage 90 oder so keine Zornpunkte mehr ausgibt … vielleicht schon
+   ab 80“]: `CFG.IP_SAVE_DEKAR_FROM = 80` (RAM/Spielzählung); `ctx.ip_save(id)` sperrt in `lufia_battle_control` beide
+   IP-Schritte (heilende Zornangriffe und Zornangriffe) für Dekar (id 5). Anlass: Lauf 06.12. 11:29 – Dekar gab auf
+   Etage 72, 81 und 86 IP aus (Anzeige 200/243/228) und kam mit 0 IP auf Etage 99 an. Test
+   `test_ip_saved_when_member_must_keep_gauge` (Gegenprobe ohne Sperre: IP-Angriff).
+2. **IP-Farm-Plan [Nutzer, noch nicht gebaut]**: nur wenn Dekarschwert vorhanden und Dekar < 255 IP. Kupferdrache suchen
+   (auch zusammen mit einem anderen Drachen); andere Gegner mit Todeswaffen bzw. Todeszauber (z. B. Terror) entfernen, bis
+   nur ein Kupferdrache lebt; dann alle blocken, Artea (schnellste) heilt – Dekar erst unter ~300 KP (Drachen-Flächenangriff
+   ca. 200–300), andere früher, außer sie farmen selbst IP; Artea ohne MP → Heilsirup/MP-Item im Kampf durch eine andere Figur.
+   Bei 255 IP Drachen besiegen. Danach: ausrüsten, Fluchheiler, Zornwaffen anlegen, Kapselmonster mit Resten füttern, Boss.
+   Offen: deutscher Name/Art-ID des Kupferdrachen (nicht im Gefahrengedächtnis: dort 155–163 Mini-, Eis-, Blut-, Dunst-,
+   Gras-, Nacht-, Rost-, Glanz-, Golddrachen), Item-Einsatz im Kampf, Reihenwechsel, Fluchheiler-Wirkung auf Todeswaffen.
+
+## Nachtrag 120 (06.12.2026): Spielaufnahme (Nutzer spielt, Bot guckt ab); Endkampf-Stand auch auf 97
+
+1. **Kupferdrache = Rostdrache** [Nutzer] (Art 161 im Gefahrengedächtnis; „Copper Dragon“ der Community-Anleitung).
+2. **Spielaufnahme** [Nutzer: „Spielstand auf Ebene 97 laden und selbst spielen … Zornpunkte farmen und Boss spielen und
+   du dir das danach ansiehst und abguckst“]: `Lua Skripte/lufia_spielaufnahme.lua`, Start über Einstellungsfenster
+   „Selbst spielen (Aufnahme)“ (lädt den gewählten Start über `LUFIA_AUFNAHME_START`). Drückt nie Tasten, schreibt nie
+   in den Speicher. CSV `Lufia_RAM_Lab/aufnahmen/spiel_<Zeit>.csv`: Tasten, Phase, Etage, Kampfmenü (1BE8/24/26/27/12/14,
+   aktive Figur, Zielmarken), Feldmenü, Gruppe mit IP (+0xBC), Gegner mit Namen, Beutel-/Ausrüstungs-/IP-Änderungen
+   (Itemnamen zur Laufzeit lokal aus der DE-ROM). RAM-Abzüge (128 KiB, höchstens 600): Kampfbeginn/-ende, jedes A im
+   Kampf, Beutel/Ausrüstung, Etage, Laden, Taste M (Markierung). Trockentest mit nachgebildeter BizHawk-Umgebung und
+   WRAM-Abzug Etage 99 (Spalten, Abzüge, IP-Änderung geprüft). Private Daten – nicht veröffentlichen.
+3. **Endkampf-Stand auch auf 97**: `BOSS_SAVE_FROM = 97` (vorher 98–99); Fenster bietet den neuesten `Boss_Etage97/98/99`.
+   Ein Stand auf 97 entsteht erst im nächsten Lauf, der dort ankommt.
+
+## Nachtrag 121 (06.12.2026): Auswertung Nutzer-Spiel ab Etage 98 (IP-Farmen + Endgegner)
+
+Aufnahmen `aufnahmen/spiel_20261206_184440` (Versuch 1) und `spiel_20261206_184722` (Versuch 2), privat.
+1. **Rostdrachen** (Art 161, 2400 KP) treten nach Nutzer auf Etage 80–98 auf. Versuch 1: Rostdrache + Glanzdrache (162,
+   2800 KP) → Niederlage [Nutzer: „Man sollte wirklich am besten nur auf die Kombination von 2 Kupferdrachen gehen“].
+   Versuch 2: zwei Kämpfe gegen 2 Rostdrachen; je einen schnell besiegt, dann Blocken/Heilen. Dekar-IP 0 → 108
+   (1. Farmkampf), 108 → 255 (2. Farmkampf). Guy dabei 91 → 255, Artea 253 → 255.
+2. **Gegenstand im Kampf [DE, gemessen]**: Ring links = Befehl 9 (Gegenstand; rechts 12 = Blocken, oben 0 = Zauber,
+   unten 6 = Zorn). Liste einspaltig in Beutelreihenfolge: Cursor 0x12 = 2 × Beutelplatz (Heilsirup Platz 15 → 30),
+   0x14 = sichtbare Zeile (0–5, scrollt). A → Modus 02 (Gruppenziel), Zielmarken 0x1BB3+4·i; Guy gab Maxim (Index 2)
+   Heilsirup: Bestand sinkt beim Auswählen (3>2), steigt zu Rundenbeginn kurz (2>3), sinkt bei Ausführung (MP 59 → 211).
+3. **Fluchheiler [DE, gemessen + ROM]**: macht aus dem verfluchten Teil ein anderes Item: Todesschwert 0x45 → 0x46,
+   Hackebeil 0x92 → 0x93. ROM: 0x46 Todesschwert ATP 120, IP 22 „Schlachtruf“ (hp_sixth, Kosten 128); 0x7E Todesrute
+   ATP 110, IP 21 „Verwüstung“ (hp_eighth, Kosten 64 → 3× je Kampf); 0x93 Hackebeil ATP 150 ohne IP. Nutzer entfluchte
+   Todesschwert + Hackebeil, rüstete Maxim aber mit Megaschwert aus [Nutzer: Fehler – Todesschwert 1/6 anlegen]; die
+   verfluchte Todesrute wurde verfüttert. Richtig wäre: Fluchheiler auf Todesschwert (Maxim) und Todesrute (Artea).
+4. **Endgegner „Meister“ (Art 223, 9980 KP)**: nach 3 Runden 4945 KP übrig (Schaden 1944 / 1522 / 1569 = 5035), dann
+   geflohen. Runde 1 IP: Maxim Megaschwert (64), Dekar Düsterauge (196), Artea Puffer (164), Guy ohne IP-Waffe.
+5. **Spielaufnahme erweitert**: Ereignis `gegner_kp` bei jeder Gegner-KP-Änderung im Kampf (Schaden je Aktion).
+
+Gewünschtes Verhalten [Nutzer, noch nicht gebaut]: ab ~96–98 einen leicht erreichbaren, isolierten Trupp aus genau
+2 Rostdrachen (Feldvorschau) von hinten angreifen; einen mit Todeswaffen/Todeszauber entfernen; dann alle blocken, Artea
+heilt (Dekar erst < 300 KP), MP per Heilsirup im Kampf; bei Dekar 255 IP den Drachen besiegen. Vor dem Boss: Ausrüstung
+auf Schaden (Bruchteil-IP, 3-fach-IP), Fluchheiler, Kapselmonster mit allen Resten füttern; im Kampf Schaden je Figur/
+Angriff/Runde mitzählen, Stand nach 3 Runden.
+
+## Nachtrag 122 (06.12.2026): Endkampf-Übung ab Etage 99 (Bossmodus, Schadenszähler)
+
+Sicherung vorher: `local_audit/stand_vor_bossmodus_20261206`. Start: Einstellungen → „Endkampf-Speicherstand Etage 99“,
+Serie mit 1 Lauf. `BOSS_LOGIC = true` ersetzt den bisherigen Stopp „Bosslogik fehlt noch“.
+1. **Fluchheiler-Schwelle korrigiert** (`lufia_healing.lua`): Freigabe der Todeswaffen jetzt ab Nutzer-Etage 99
+   (RAM 7F:E696 = 99). Vorher wurde RAM−1 verglichen → Freigabe erst ab RAM 100, also nie vor dem Endgegner.
+2. **Ablauf `boss_run()`** (Bot, beim Start auf RAM ≥ 99): Fluchheiler auf alle getragenen verfluchten Teile →
+   Optimal + Boss-Waffe/-Stein → Kapselmonster mit allen Resten (Futterplan aus, Schutz der blauen/Checklisten-Items
+   aus; Vorräte/Fluchheiler bleiben über `supplies`) → `BOSS_WALK_STEPS` = 27 Felder hoch (Halten von Oben, jede
+   y-Abnahme zählt; Abbruch, sobald der Dialog die Feldsteuerung sperrt) → Dialog nach Nutzer: 3 s, A, 1 s, A, 2 s, A,
+   2 s, A, 1 s, A, danach bis zu 3× (1 s, A); vor jedem A wird geprüft, ob der Kampf schon läuft → Kampf → Laufende
+   „Endkampf: Sieg/Boss geflohen, X Schaden, nach 3 Runden Y KP“ (Runner-Status `endkampf`).
+3. **Boss-Ausrüstung** (`lufia_boss.lua` `plan_member`, über `accessory_plan` nur im Bossmodus): beste Kombination aus
+   Waffe und Stein nach geschätztem Schaden über 3 Runden. Je Runde die beste bezahlbare Zorn-Attacke, sonst normaler
+   Angriff (≈ 0,56 × ANG). Bruchteile = Anteil der mittleren Boss-KP (0,75 × 9980), starke Einzel-IP ≈ 3× normal
+   [Strategie/Community, DE ungeprüft]. Verfluchte Teile nie; ein getragenes verfluchtes Teil sperrt den Platz;
+   Charaktermaske beachtet. Beispiel: 255 Zorn reichen für nur 1× Schlachtruf (2 × 128 = 256).
+4. **Boss-Zweig der Kampfsteuerung**: Zorn-Attacke mit dem höchsten geschätzten Schaden bei aktuellen Boss-KP, sonst
+   stärkster Angriffszauber (wenn > normaler Angriff), sonst Angriff. Kein Heilen/Blocken, kein Zorn-Sparen (Dekar), keine
+   Flucht (auch nicht „nur Guy/Dekar leben“).
+5. **Schadenszähler** (je Bild, nur lesen): Ereignisse `boss_damage` (Runde, Figur, Art, Kosten, Schaden, Rest-KP) und
+   `boss_summary` (gesamt, je Runde/Figur/Art, KP nach 3 Runden, Flucht/Sieg), dazu `boss_equipment` und `boss_prep`.
+   Zuordnung [DE gemessen, Aufnahme 184722]: Zorn wird beim Start der Aktion abgezogen, der Schaden folgt ~160 Bilder
+   später → Schaden gehört zum ältesten offenen Abzug vor diesem Bild. Zorn ohne Schadensklasse (z. B. Puffer) wird
+   nicht vorgemerkt. Treffer ohne Abzug = „angriff“ (Figur nicht bestimmbar). Flucht [DE gemessen]: Boss-KP springen zu
+   Beginn der 4. Runde auf 0 (4945 → 0) → zählt als Flucht, nicht als Schaden.
+6. Tests: `tests/test_boss.py` (15), `test_healing.py` (+2: Etage 99 entflucht Todeswaffen, 98 nicht).
+7. **Nachbesserung (Nutzerstart F2, Etage 99)**: Start brach mit „Kartenraster beim Skriptstart ungültig“ ab (3759/8064
+   bekannte Kachelbytes – der Bossraum ist keine normale Höhlenkarte). Auf RAM ≥ 99 mit `BOSS_LOGIC` entfällt jetzt die
+   Kachelprüfung; `boss_field_ready` wartet nur auf: kein Kampf, Feldsteuerung frei, Position 30 Bilder unverändert
+   (auch nach Fluchheiler/Ausrüstung/Kapselmenü). Sicherung: `local_audit/stand_vor_boss_kartenstart_20261206`.
+8. **Nachbesserung nach Nutzerläufen 20:25–20:30** (Sicherung `local_audit/stand_vor_bossraum_feld_20261206`):
+   - Vorbereitung lief nicht (Fluchheiler/Ausrüstung `field_not_ready`, Kapsel `not_field`): Bossraum hat
+     `map_id` 0xF1 statt 0xF0 [DE gemessen] → Monitor-Phase „unknown“. `classify` erkennt den Bossraum (0xF1, Etage
+     ≥ 99, Dienstbank 0x83, kein Text) jetzt als Feld. Folge vorher: Maxim behielt das verfluchte Todesschwert (ohne IP) →
+     keine 1/6-Attacke; Kapselmonster nicht gefüttert.
+   - Bot versuchte vor dem Meister zu fliehen (Immun-Flucht, 1. Runde verloren): `third` wurde durch die
+     Dritter-Kampf-Regel überschrieben → jetzt `third=third or …`.
+   - Zähler: Drache-Zauber braucht ~636 Bilder vom MP-Abzug bis zum Treffer → Zuordnungsfenster 1800 Bilder.
+   - Ergebnis 2961 Schaden, 7019 KP nach 3 Runden, Flucht korrekt erkannt. Text jetzt „nicht geschafft, Boss geflohen“
+     [Nutzer: nur ein Sieg innerhalb von 3 Runden zählt; nach der Flucht muss man mit der Gotteshand raus]. Beobachtung:
+     zu Kampfbeginn wurden die MP aller Figuren voll aufgefüllt (Maxim 59 → 211, Artea 252 → 345).
+
+## Nachtrag 123 (06.12.2026): Zähler-Korrektur (Zorn im Trefferbild), kalibrierte IP-Faktoren, IP-Farmen an Rostdrachen
+
+Sicherungen: `local_audit/stand_vor_zaehler_ip_fix_20261206`, `local_audit/stand_vor_rostdrachen_farm_20261206`.
+1. **Bot-Lauf 204603 (Vorbereitung erstmals vollständig)**: Fluchheiler auf Maxim (0x45 → 0x46) und Artea (0x92 → 0x93);
+   Maxim Todesschwert per Boss-Plan, Artea Echsenex (Optimal), Guy Bomber-Waffe; Kapselmonster 16 Teile, Leiste 3 → 29,
+   beim 17. entwickelt (Form 2 → 3; das Schließen meldete deshalb `capsule_close_failed`, Ablauf lief weiter).
+   Ergebnis 5487 Schaden, 4493 KP nach 3 Runden, geflohen.
+2. **Zähler-Zuordnung korrigiert** [Nutzer: Artea vor Maxim; BEW 174 > 98 > 66 > 65]: Zorn wird im Bild des Treffers
+   (oder kurz danach) abgezogen, nicht beim Aktionsstart → Abzug ± 60 Bilder zum Treffer; Zauber weiter per Warteschlange
+   (MP beim Start). Runde 1 richtig: Artea Echsenex 585, **Maxim Schlachtruf 1348** (≈ 1/6 der aktuellen KP), Guy Bomber
+   341, Dekar Angriff 418. Treffer werden 60 Bilder verzögert gemeldet (Rest bei Kampfende).
+3. **IP-Faktoren kalibriert** (× normaler Angriff 0,56 × ANG): stark einzeln 2,0 (Echsenex), Fläche 1,1 (Bomber), stark
+   Fläche 1,6 (Düsterauge, Nutzer 600–700), Einzel 1,5 (ungemessen). Bruchteile = Anteil der aktuellen Boss-KP.
+4. **IP-Farmen** (`CFG.IPFARM`, Etage 96–98 Spielzählung, solange Dekar < 255 Zorn, höchstens 3 Farmkämpfe): Ziel in der
+   Jagd = Trupp aus genau 2 Rostdrachen (Art 161), alle ≥ 70 % KP, jemand mit Gruppenheilung + MP; Schatzraum/zweiter
+   Trupp daneben schließen wie bei der Jagd aus. Kampf: keine Flucht; 2 Drachen → Angriff (Todeswaffen, nicht immun);
+   1 Drache → alle blocken, Gruppenheilung (Valor/Champion/Stärker) wenn jemand < 55 % – Dekar erst < 300 KP, solange
+   seine Anzeige nicht voll ist; alle Anzeigen voll / keine Heil-MP → Drachen besiegen (ohne Zorn); jemand gefallen →
+   normale Logik ohne Zorn. Dekar voll → `ipfarm_done`: ganze Gruppe spart Zorn bis zum Endgegner.
+   Noch nicht: Heilsirup im Kampf (Artea-MP), Angriff von hinten gezielt.
+5. Tests: `tests/test_ipfarm.py` (9), `test_boss.py` (Zähler neu). Gesamt 705 OK.
+
+## Nachtrag 124 (06.12.2026): Heilsirup im Kampf, Furie im Endkampf, Rostdrachen-Eröffnung, Farmziel nur von hinten
+
+Sicherung: `local_audit/stand_vor_sirup_furie_eroeffnung_20261206`.
+1. **Heilsirup im Kampf** (`battle_control` Plan `item`): Links+A → Liste (Rad, Befehl 9), 0x12 = 2 × Beutelplatz
+   (Runter +2), A → Gruppenziel (Modus 02, Seite 00), Zielcursor 0x26 = Gruppenindex (Runter +1), A. Jeder Schritt wird am
+   RAM geprüft; vor dem bestätigenden A Abbruch zurück zum Rad [DE gemessen, Aufnahme 184722]. Im IP-Farmen: kann der
+   Heiler keine Gruppenheilung mehr bezahlen, gibt eine Figur ihm Heilsirup (höchstens einer je Runde). Erst ohne Heil-MP
+   und ohne Sirup wird der Drache besiegt.
+2. **Furie im Endkampf** [Nutzer: deutscher Name von „Trick“, +20 % ANG für alle, auf alle wirken]: Runde 1, Artea
+   (sonst wer sie kennt), wenn ≥ 2 andere Figuren leben. Zauber-ID über den ROM-Namen „Furie“, nicht geraten; Ziel alle
+   über den Gruppenheil-Menüweg (Modus 01 + R). Ist der Zauber im DE-Spiel kein umschaltbares Gruppenziel, bricht die
+   Eingabe vor dem A ab → normaler Angriff.
+3. **Rostdrachen-Eröffnung** [Nutzer: 2 Todeswaffen töten oft beide, 0,8 × 0,8]: Runde 1 greift nur eine Todeswaffe an
+   (Artea, sonst die erste), die zweite blockt bzw. heilt. Ab Runde 2, solange beide leben: Etage 96–97 beide, wenn alle
+   gesund (≥ 55 %); ab `IPFARM_CAREFUL_FROM` = 98 weiter nur eine. Trupps aus 1 Rostdrachen zählen auch
+   (`IPFARM_GROUP_MIN` = 1).
+4. **Farmziel nur von hinten**: für Rostdrachen-Farmziele bleibt die Jagd „geduldig“ (nur Kontaktklasse 7F = sicherer
+   Erstschlag), auch nach `FIRST_STRIKE_PATIENCE` Zügen.
+5. Tests: `test_ipfarm.py` (14), `test_boss.py` (+ Furie). Gesamt grün.
+
+## Nachtrag 125 (07.12.2026): Rekord ab Etage 1 – Etage 98 (zuerst als 99 gezählt, s. Nachtrag 126)
+
+Sicherung: `local_audit/stand_vor_rekord99_commit_20261207`.
+1. **Lauf `run_20261207_091723`** (Serie ab Etage 1, 08:22–15:06, 7 Läufe + 1 vom Shutdown abgebrochen): Etage 1 → 99 in
+   81 min Echtzeit, 101 Kämpfe, 113 Truhen; danach Speicherstand für den Endkampf (Endetage = Serienende, der Bosskampf
+   läuft erst beim Start vom Speicherstand 99). Bisheriger Rekord ab Etage 1: 75 (Spielzählung).
+2. **IP-Farmen live**: Etage 96, 2 Rostdrachen, Kontakt 7F (Erstschlag), 13 Runden; laut Plan-Protokoll blocken alle vier jede Runde,
+   auch Artea (Abweichung von der Eröffnung „Artea greift an“ – offen), 2 × Valor. Guy gefallen → `ipfarm_finish gefallen`. Anzeigen danach: Dekar 139 → 255, Maxim 255,
+   Artea 233. Speicherstände 97/98/99 angelegt.
+3. **Tode der Serie**: alle 5 mit Kontaktklasse FF (frontal), Kampfbeginn normal (Eröffnung 3), keine Überraschung.
+   Ein Lauf endete auf Etage 36 mit Menü-Sicherheitsstopp `spell_main_missing` (Zaubermenü). Offen.
+4. README: Rekordgrafik `docs/images/record_run_{de,en}.png` (`readme_visualisierungen.py`, `record_run`), Meilenstein
+   „IP-Farmen + Boss-Modus“, Startdateien jetzt unter `Werkzeuge/` (in `.gitignore` freigegeben),
+   `Lua Skripte/einstellungen.txt` bleibt lokal.
+
+## Nachtrag 126 (07.12.2026): Etagenzählung korrigiert, Bossraum statt RAM 99
+
+Sicherung: `local_audit/stand_vor_bossraum_etagen_20261207`.
+1. **Befund** [Nutzer: erste Etage zeigt 1; 99 = Bossetage, immer gleiches Layout, keine Treppe] [DE Lauf 091723]:
+   Die letzte Etage des Rekordlaufs hatte 4 Truhen und eine Treppe bei (32, 75), aber schon RAM 7F:E696 = 99. Im Bossraum
+   (Karte 7E:05AC = F1, Start bei 11/46) steht der Zähler ebenfalls auf 99. Also: **Spiel-Etage = RAM−1 = Bot-Zählung**,
+   im Bossraum 99. Die Regel „Spiel-Etage = RAM“ (05./06.12.) war falsch.
+2. **Folgen für Nachtrag 125**: Rekord = Etage 98 (vorher 74, nicht 75); IP-Farmen lief auf Etage 95; Speicherstände
+   „Boss_Etage97/98/99_20261207“ liegen auf den Etagen 96/97/98; „Etage58.State“ (RAM 58) ist Etage 57. Der Lauf endete auf
+   Etage 98 vor der Treppe (kein Tod), weil der Bot RAM 99 für die Bossetage hielt. Fluchheiler für die Todeswaffen kam
+   eine Etage zu früh (Etage 98).
+3. **Code**: `IPF.boss_room()` (Karte F1 und RAM ≥ 99), `IPF.floor()` (Bossraum 99, sonst RAM−1). IP-Farmen,
+   FLEE_IMMUNE_FROM, FLEE_LONELY_FROM, HEAL_TILE_SAFE_FROM, IP_SAVE_DEKAR_FROM, IPFARM_CAREFUL_FROM und Boss-Speicherstände
+   rechnen jetzt in Spiel-Etagen. Endkampf: Im Bossraum (Skriptstart oder mitten im Lauf nach der Treppe von 98) auf
+   freie Feldsteuerung warten, Speicherstand 99 anlegen, `boss_run()`; ohne BOSS_LOGIC endet der Lauf wie bisher.
+   Speicherstände sonst auf BOSS_SAVE_FROM (97) und 98. `lufia_healing`: Todeswaffen erst im Bossraum entfluchen.
+4. README/Grafiken auf Spielzählung umgestellt (Rekord 98, Speicherstand 57, Atlas E1–E98). Testumgebung: `lupa` fehlte
+   im Python (Lua-Tests liefen nicht); nachinstalliert, 711 Tests OK.

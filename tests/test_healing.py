@@ -235,6 +235,26 @@ class HealingTests(unittest.TestCase):
         self.mp_controller(9, stock={9: 1}, extra={'max_uses': 4})
         self.assertEqual(self.controller.run()[0], 'skipped')
 
+    def test_miracle_refills_mp_of_empty_healer(self):
+        # 05.12. Nutzer (Serie 5 Lauf 9): Maxim/Artea ohne MP, 11 Heilsirup im Beutel -> Heilsirup fuer MP.
+        self.set_caster(0, 2, 100)
+        opts = {'max_uses': 4, 'miracle_mp_below': 0.20, 'miracle_mp_min_stock': 4}
+        self.mp_controller(9, stock={9: 3}, extra=opts)                  # Reserve zum Beleben bleibt
+        self.assertEqual(self.controller.run()[0], 'skipped')
+        self.mp_controller(9, stock={9: 5, 6: 1}, extra=opts)            # anderes MP-Item zuerst
+        self.assertEqual(self.controller.run()[0], 'skipped')
+        put16(self.b, 0xA8D+2, 0)
+        # 06.12. Serie ab 58: Ziel mit vollen KP -> nur MP steigen; das muss als Wirkung zaehlen.
+        for i in range(4):
+            self.set_hp(i, int.from_bytes(self.b[0xBAD+self.ids[i]*0xBE+0x25:0xBAD+self.ids[i]*0xBE+0x27], 'little'))
+        self.mp_controller(9, stock={9: 5}, extra=opts)
+        result = self.controller.run()
+        self.assertTrue(any(k == 'revive_start' and 'miracle_mp_refill' in d for k, d in self.events), self.events)
+        self.assertFalse(any(k.endswith('_fault') for k, d in self.events), self.events)
+        self.assertNotEqual(result[0], 'fault', result)
+        self.assertEqual(self.mp(0), 100, result)
+        self.assertEqual(self.stock(), 4)
+
     def stat_controller(self, item_id, qty=2):
         self.resource_id = item_id
         put16(self.b, 0xA8D, (qty << 9) | item_id)
@@ -307,6 +327,37 @@ class HealingTests(unittest.TestCase):
         self.assertEqual(self.equipment(0)[2], 267)
         self.assertEqual(self.equipment(1)[0], 77)
 
+    def test_last_curselifter_is_reserved_for_floor_99(self):
+        # 01.12. [Nutzer]: Fluchheiler fuer Etage 99 aufbewahren (je Todeswaffen-Traeger einer).
+        self.equip(0, 0, 0x045)
+        self.equip(1, 0, 76)
+        self.stat_controller(0x2C, 1)
+        self.controller.run()
+        self.assertEqual(self.equipment(1)[0], 76)
+        self.assertEqual(self.stock(), 1)
+
+    def test_deadly_weapons_are_released_in_boss_room(self):
+        # 07.12. [Nutzer: 99 = Bossetage]: im Bossraum (Karte F1, RAM 99) bekommen die Todeswaffen-Traeger den
+        # Fluchheiler.
+        self.b[0x1E696] = 99
+        self.b[0x05AC], self.b[0x05AD] = 0xF1, 0x00
+        self.equip(0, 0, 0x045)
+        self.equip(1, 0, 76)
+        self.stat_controller(0x2C, 2)
+        self.assertEqual(self.controller.run(), ('uncursed', 2))
+        self.assertEqual(self.equipment(0)[0], 0x046)
+        self.assertEqual(self.equipment(1)[0], 77)
+
+    def test_deadly_weapon_kept_on_floor_98(self):
+        # 07.12. [DE Lauf 091723]: die normale Etage 98 hat schon RAM 99 - dort noch nicht entfluchen.
+        for raw in (98, 99):
+            self.b[0x1E696] = raw
+            self.b[0x05AC], self.b[0x05AD] = 0xF0, 0x00
+            self.equip(0, 0, 0x045)
+            self.stat_controller(0x2C, 2)
+            self.assertEqual(self.controller.run(), ('skipped', 'no_cursed_item'))
+            self.assertEqual(self.equipment(0)[0], 0x045)
+
     def test_curselifter_is_kept_without_cursed_equipment(self):
         self.equip(1, 0, 77)
         self.stat_controller(0x2C, 1)
@@ -378,7 +429,7 @@ class HealingTests(unittest.TestCase):
                 for j in range(6):
                     off = p+0x66+2*j
                     raw = int.from_bytes(self.b[off:off+2], 'little')
-                    if raw % 512 in (76, 210, 267):
+                    if raw % 512 in (76, 210, 267, 0x045, 0x07D, 0x092):
                         put16(self.b, off, raw+1)
             off = 0xA8D+self.marked
             raw = int.from_bytes(self.b[off:off+2], 'little')

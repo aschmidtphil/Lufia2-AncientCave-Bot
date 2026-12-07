@@ -244,6 +244,12 @@ function M.classify(o,r)
     if bit(o.actor_flags,1) then return 'interaction_candidate' end
     -- Menu pattern matches all existing German menu captures, but not yet all menus.
     if o.text_flags%0x40>=0x30 and o.service_bank==0x82 then return 'menu_candidate' end
+    -- 06.12. Bossraum Etage 99 [DE gemessen, Monitor 20261206_202956: map_id 0xF1 statt 0xF0, floor_raw 99,
+    -- service_bank 0x83, text_flags 0]: keine normale Hoehlenkarte (Kachelpruefung passt nicht) -> Feld, sobald
+    -- kein Text und keine Interaktion laufen (Menues/Interaktion sind oben schon abgefangen).
+    if o.map_id==0xF1 and (o.floor_raw or 0)>=99 and o.service_bank==0x83 and o.text_flags==0 and valid(o.x,o.y) then
+        return 'field_candidate'
+    end
     if valid(o.x,o.y) and valid(o.sx,o.sy) and (o.sx~=0 or o.sy~=0)
         and valid(o.spawn_x,o.spawn_y) and o.map_id==0xF0 and o.service_bank==0x83 then
         local v=r(0x4000+o.y*M.W+o.x)

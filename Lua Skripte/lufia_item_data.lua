@@ -249,7 +249,9 @@ end
 -- der Gruppe, gilt die normale Gewinnregel.
 M.PREFERRED_WEARER={[0x174]=3}
 -- Waffe -> Traeger (Charakter-ID). Todesschwert bewusst nicht (Maxim langsam, hinderlich im Endkampf).
-M.WEAPON_WEARER={[0x07D]=3,[0x092]=3}
+-- 01.12. [Nutzer]: "so vielen Charakteren wie moeglich eine anziehen, auch parallel" - Todesschwert 0x045
+-- an Maxim (0), Todesrute/Hackebeil an Artea (3). Laut ROM traegt sonst niemand in der Gruppe eine.
+M.WEAPON_WEARER={[0x045]=0,[0x07D]=3,[0x092]=3}
 function M.plan_team(items,o,options)
     options=options or {}
     local first=options.first_open or 1
@@ -378,9 +380,9 @@ M.IP={
     [44]={class='status_cure',cost=16}, -- Hahnenschrei / Reawaken [EN]
     [45]={class='heal_party_full',cost=255}, -- Kraftwelle / Wave motion [EN]
     [46]={class='revive',cost=164}, -- Vitaminpille / Reviver [EN]
-    [47]={class='heal_party',cost=224}, -- Jungbrunnen / Rebirth [EN]
-    [48]={class='heal_party',cost=192}, -- Kraftquelle / Rejuvenation [EN]
-    [49]={class='revive',cost=255}, -- Kraftbrunnen / Regeneration [EN]
+    [47]={class='revive',cost=224}, -- Jungbrunnen / Rebirth [EN] [01.12. AC ip.htm: Rebirth: ein Ziel 100 % KP + Wiederbeleben]
+    [48]={class='heal_party_full',cost=192}, -- Kraftquelle / Rejuvenation [EN] [01.12. AC ip.htm: Rejuvenation: 50 % KP + alle wiederbeleben]
+    [49]={class='heal_party_full',cost=255}, -- Kraftbrunnen / Regeneration [EN] [01.12. AC ip.htm: Regeneration: 100 % KP + alle wiederbeleben]
     [50]={class='buff',cost=32}, -- Löwenherz / Battle lust [EN]
     [51]={class='buff',cost=64}, -- Multipein / Beserker [EN]
     [52]={class='buff',cost=32}, -- Eisenwand / Ironclad [EN]
@@ -448,23 +450,23 @@ M.IP={
     [116]={class='attack_single_strong',cost=128}, -- Springflut / Tidal wave [EN]
     [117]={class='attack_single_strong',cost=128}, -- Schattenmacht / Dark force [EN]
     [118]={class='attack_single',cost=164}, -- Schädelhieb / Head attack [EN]
-    [119]={class='attack_single_strong',cost=164}, -- Magmawirbel / Magma blast [EN]
+    [119]={class='attack_all_strong',cost=164}, -- Magmawirbel / Magma blast [EN] [01.12. AC ip.htm: Magma Blast: alle Gegner]
     [120]={class='attack_single_strong',cost=196}, -- Amokwüter / Triple attack [EN]
-    [121]={class='attack_single_strong',cost=196}, -- Multischlag / Combo attack [EN]
-    [122]={class='attack_single_strong',cost=196}, -- Dunkelspuk / Gloomsplash [EN]
-    [123]={class='attack_single_strong',cost=196}, -- Juwelenstaub / Diamond dust [EN]
-    [124]={class='attack_single_strong',cost=224}, -- Sternenstaub / Stardust blow [EN]
+    [121]={class='attack_all_strong',cost=196}, -- Multischlag / Combo attack [EN] [01.12. AC ip.htm: Combo Attack: alle Gegner]
+    [122]={class='attack_all_strong',cost=196}, -- Dunkelspuk / Gloomsplash [EN] [01.12. AC ip.htm: Gloomsplash: alle Gegner]
+    [123]={class='attack_all_strong',cost=196}, -- Juwelenstaub / Diamond dust [EN] [01.12. AC ip.htm: Diamond Dust: alle Gegner]
+    [124]={class='attack_all_strong',cost=224}, -- Sternenstaub / Stardust blow [EN] [01.12. AC ip.htm: Stardust Blow: alle Gegner]
     [125]={class='hp_eighth',cost=164}, -- Wirbelaxt / Ax attack [EN]
     [126]={class='attack_all',cost=96}, -- Stachelstich / Scissor slash [EN]
     [127]={class='attack_all',cost=128}, -- Würger / Twister [EN]
-    [128]={class='attack_single_strong',cost=96}, -- Schock / Flash [EN]
+    [128]={class='attack_all_strong',cost=96}, -- Schock / Flash [EN] [01.12. AC ip.htm: Flash (Licht-Juwel): alle Gegner]
     [129]={class='attack_single',cost=96}, -- Dampfhammer / Dash [EN]
     [130]={class='debuff',cost=96}, -- Do-Re-Mi / Do-re-mi [EN]
     [131]={class='attack_all',cost=164}, -- Zehnfüssler / Ten-legger [EN]
     [132]={class='attack_single_strong',cost=128}, -- Berserker / Buster attack [EN]
     [133]={class='attack_all',cost=20}, -- Megabeben / Mega quake [EN]
     [134]={class='debuff',cost=64}, -- Spinnennetz / Spiderweb [EN]
-    [136]={class='buff',cost=128}, -- Wunderwand / Miracle care [EN]
+    [136]={class='immunity',cost=128}, -- Wunderwand / Miracle care [EN] [01.12. AC ip.htm: Miracle Care: immun gegen allen Schaden]
     [137]={class='buff',cost=128}, -- Flammenwand / Flame guard [EN]
     [138]={class='buff',cost=128}, -- Donnerwand / Thunder guard [EN]
     [140]={class='buff',cost=128}, -- Eiswand / Ice guard [EN]
@@ -475,7 +477,7 @@ M.IP={
     [145]={class='buff',cost=255}, -- Donnerwall / Thunderblock [EN]
     [146]={class='buff',cost=255}, -- Wasserwall / Water screen [EN]
     [147]={class='buff',cost=255}, -- Eiswall / Holy shield [EN]
-    [148]={class='buff',cost=255}, -- Eisenwall / Iron barrier [EN]
+    [148]={class='immunity',cost=255}, -- Eisenwall / Iron barrier [EN] [01.12. AC ip.htm: Iron Barrier: immun gegen physischen Schaden]
     [149]={class='buff',cost=255}, -- Götterdamm / Dark mist [EN]
     [150]={class='buff',cost=255}, -- Götterwall / Holy wall [EN]
     [151]={class='buff',cost=164}, -- Flammensalto / Flame return [EN]
@@ -486,7 +488,7 @@ M.IP={
     [156]={class='buff',cost=164}, -- Lichtsalto / Holy mirror [EN]
     [157]={class='buff',cost=164}, -- Bumerang / Boomerang [EN]
     [158]={class='buff',cost=214}, -- Judowirbel / Anger mirror [EN]
-    [159]={class='buff',cost=255}, -- Judomeister / Brilliance [EN]
+    [159]={class='immunity',cost=255}, -- Judomeister / Brilliance [EN] [01.12. AC ip.htm: Brilliance: reflektiert physischen Schaden x2]
     [160]={class='attack_all_strong',cost=255}, -- Phönixwind / Phoenix blow [EN]
     [161]={class='attack_all_strong',cost=255}, -- Wolkenbruch / Skysplitter [EN]
     [162]={class='attack_all_strong',cost=255}, -- Flut / Flood [EN]

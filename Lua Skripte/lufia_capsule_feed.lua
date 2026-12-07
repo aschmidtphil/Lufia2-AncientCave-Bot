@@ -18,7 +18,7 @@ M.FRUIT=0x35
 -- fuer den ganzen Lauf aus. Jetzt: kurz warten, Tastendruck bis zu move_retries Mal, Abschalten erst nach
 -- max_faults sauber abgebrochenen Versuchen.
 M.defaults={press_frames=3,release_frames=24,wait_frames=300,stable_frames=6,max_steps=110,read_frames=12,
-    menu_settle=20,move_retries=3,max_faults=3,feed_fruit=true,
+    menu_settle=20,move_retries=3,max_faults=3,settle_frames=40,close_wait=180,feed_fruit=true,
     -- Nicht verfuettern [Strategie]: Heiltrank/Regain (8), Heilsirup/Miracle (9) beleben.
     keep={[8]=true,[9]=true},enabled=true,
     -- 27.11. [Nutzer]: alles im Beutel ist Futter (getragene Ausruestung liegt nicht im Beutel), ausser
@@ -411,6 +411,21 @@ function M.new(ctx,options)
         if not cap or not cap.valid then return 'skipped','no_capsule' end
         local battles=ctx.battles and ctx.battles() or 0
         if self.checked_battles==battles then return 'skipped','checked' end
+        -- 02.12. [DE-Laeufe 20261127-1202: 19 von 20 field_context_changed direkt nach Kampfende]: erst
+        -- besuchen, wenn Position/Karte settle_frames Bilder lang gleich sind; sonst spaeter erneut.
+        if (cfg.settle_frames or 0)>0 then
+            local o1,st=ctx.observe(),0
+            for _=1,cfg.settle_frames*4 do
+                ctx.frame({})
+                local o2=ctx.observe()
+                if o2.battle then return 'skipped','battle' end
+                if field(o2) and o2.x==o1.x and o2.y==o1.y and o2.signature==o1.signature
+                    and o2.floor_raw==o1.floor_raw then st=st+1 else st=0 end
+                o1=o2
+                if st>=cfg.settle_frames then break end
+            end
+            if st<cfg.settle_frames then return 'skipped','settling' end
+        end
         local names=ctx.names and ctx.names() or nil
         local ok,res,wants
         local feeds,first=0,nil
@@ -430,7 +445,16 @@ function M.new(ctx,options)
             local why=tostring(res)
             local nonwish=self.nonwish_try
             self.nonwish_try=false
-            local closed=pcall(close) and field(ctx.observe())
+            -- 02.12.: nach dem Schliessen bis close_wait Bilder auf das Feld warten (vorher sofort geprueft ->
+            -- nach Kampfende "nicht geschlossen" und Fuettern fuer den ganzen Lauf aus).
+            local closed=pcall(close)
+            if closed then
+                closed=false
+                for _=1,(cfg.close_wait or 0)+1 do
+                    if field(ctx.observe()) then closed=true;break end
+                    ctx.frame({})
+                end
+            end
             if nonwish and closed and not why:find('capsule_changed',1,true) then
                 -- Nur Frucht/ueberzaehliges Futter betroffen: das zaehlt getrennt; Wuensche laufen weiter.
                 self.nonwish_faults=(self.nonwish_faults or 0)+1

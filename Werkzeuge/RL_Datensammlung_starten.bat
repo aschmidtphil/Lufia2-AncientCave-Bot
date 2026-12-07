@@ -7,10 +7,12 @@ setlocal
 set PORT=47911
 set EPISODES=%~1
 if "%EPISODES%"=="" set EPISODES=3
+rem 05.12.: Serienlaenge fuer die Monitoranzeige "Serie: Lauf n/N"
+set LUFIA_EPISODES=%EPISODES%
 set "EMUHAWK=%USERPROFILE%\Desktop\BizHawk\EmuHawk.exe"
 set "ROM=%USERPROFILE%\Desktop\BizHawk\SNES\Lufia (Germany).sfc"
-set "SCRIPT=%~dp0Lua Skripte\lufia_rl_episoden.lua"
-cd /d "%~dp0"
+set "SCRIPT=%~dp0..\Lua Skripte\lufia_rl_episoden.lua"
+cd /d "%~dp0.."
 set "MISSING=%EMUHAWK%"
 if not exist "%EMUHAWK%" goto missing
 set "MISSING=%ROM%"

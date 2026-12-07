@@ -32,6 +32,10 @@ end
 M.cursed_ids=cursed_ids
 -- 29.11. Todesschwert 0x045, Todesrute 0x07D, Hackebeil 0x092 (DE-ROM-Namen, ROM-Fluchbit gesetzt).
 M.KEEP_CURSED_DEFAULT={[0x045]=true,[0x07D]=true,[0x092]=true}
+-- 01.12. [Nutzer]: Fluchheiler aufbewahren und erst auf Etage 99 (vor dem Endgegner) nutzen, damit Maxim/Artea
+-- ihre Todeswaffe gegen die beste Waffe tauschen koennen. Bis dahin bleiben so viele Fluchheiler im Beutel,
+-- wie Figuren eine Todeswaffe tragen (andere Flueche nur mit Ueberschuss).
+M.RELEASE_DEADLY_FROM_FLOOR=99
 -- 13.11. Permanente Stat-Items (IDs aus der ROM; Wirkung laut Itemtexten, DE nicht gemessen).
 -- Strategie (Nutzerwunsch): immer dieselbe Figur. Koerper/KP -> Dekar(5), Geist/MP -> Artea(3),
 -- danach Ersatz in dieser Reihenfolge. Charakter-IDs wie im Monitor.
@@ -180,6 +184,14 @@ function M.plan(o,options)
         -- 29.11. [Nutzer + Community]: Todeswaffen wirken nur verflucht; wer eine traegt, bekommt keinen
         -- Fluchheiler (er hebt den Fluch aller Teile der Figur auf).
         local keep=cfg.keep_cursed or M.KEEP_CURSED_DEFAULT
+        -- 07.12. [Nutzer: 99 = Bossetage; DE Lauf 091723: RAM 99 schon auf der normalen Etage 98]: Spiel-Etage =
+        -- RAM-1, im Bossraum (Karte F1) 99 -> Todeswaffen erst im Bossraum entfluchen.
+        local floor=o.floor_raw and o.floor_raw>1 and (o.map_id==0xF1 and o.floor_raw or o.floor_raw-1) or nil
+        local release=floor~=nil and floor>=(cfg.release_deadly_from_floor or M.RELEASE_DEADLY_FROM_FLOOR)
+        local reserve=0
+        if release then keep={} else
+            for _,c in ipairs(o.party) do if c.valid and #cursed_ids(c,M.KEEP_CURSED_DEFAULT)>0 then reserve=reserve+1 end end
+        end
         for i,c in ipairs(o.party) do
             if not c.valid then p.reason='invalid_party';p.targets={};return p end
             if not down(c) and #cursed_ids(c,set)>0 and #cursed_ids(c,keep)==0 then
@@ -188,7 +200,8 @@ function M.plan(o,options)
         end
         if #p.targets==0 then p.reason='no_cursed_item';return p end
         if p.stock==0 then p.reason='no_recovery_item';return p end
-        p.needed=true;p.reason='cursed_equipment';return p
+        if p.stock<=reserve then p.reason='reserved_for_boss';p.targets={};return p end
+        p.needed=true;p.reason=release and 'boss_release' or 'cursed_equipment';return p
     end
     if cfg.mode=='stat' then
         if p.stock==0 then p.reason='no_recovery_item';return p end
@@ -226,6 +239,30 @@ function M.plan(o,options)
             p.targets={{index=low_i-1,id=c.id,name=c.name,hp=c.hp,max_hp=c.max_hp,fraction=low,living=true}}
             if p.stock==0 then p.reason='no_recovery_item';return p end
             p.needed=true;p.reason='miracle_heal_critical';return p
+        end
+    end
+    -- 05.12. [Nutzer, Serie 5 Lauf 9: Maxim/Artea ohne MP, 11 Heilsirup im Beutel]: Heilsirup fuellt auch MP auf.
+    -- Nur ohne Gefallene, ohne andere MP-Items, mit mindestens miracle_mp_min_stock Heilsirupen (Reserve zum
+    -- Beleben bleibt); Ziel ist der Heilkundige mit dem kleinsten MP-Anteil unter miracle_mp_below.
+    if cfg.revive and cfg.item_id==9 and cfg.miracle_mp_below and p.stock>=(cfg.miracle_mp_min_stock or 4) then
+        local fallen,low,low_i=false,nil,nil
+        for i,c in ipairs(o.party) do
+            if not c.valid then p.reason='invalid_party';return p end
+            if down(c) then fallen=true
+            elseif c.status==0 and c.max_mp>0 then
+                local healer=false
+                for id in pairs(HEAL_SPELL_MP) do if knows(c,id) then healer=true end end
+                local f=c.mp/c.max_mp
+                if healer and f<cfg.miracle_mp_below and (not low or f<low) then low,low_i=f,i end
+            end
+        end
+        local mp_items=(o.inventory[5] or 0)+(o.inventory[6] or 0)+(o.inventory[7] or 0)
+        if not fallen and low_i and mp_items==0 then
+            local c=o.party[low_i]
+            for _,cc in ipairs(o.party) do p.hp=p.hp+cc.hp;p.max_hp=p.max_hp+cc.max_hp end
+            p.fraction=p.hp/p.max_hp
+            p.targets={{index=low_i-1,id=c.id,name=c.name,hp=c.hp,max_hp=c.max_hp,fraction=low,living=true}}
+            p.needed=true;p.reason='miracle_mp_refill';return p
         end
     end
     -- Miracle is kept while a cheaper revival item is in stock.
@@ -517,7 +554,9 @@ function M.new(ctx,options)
                 if not (b.status%2==1 and c.status==b.status-1) then fail('poison_not_cured') end
                 if c.hp<b.hp then fail('unexpected_party_change') end
             elseif target then
-                if c.hp<=b.hp then fail('no_target_healing') end
+                -- 06.12. [Serie ab 58]: Heilsirup als MP-Auffuellung trifft Ziele mit vollen KP -> nur MP steigen.
+                local miracle_mp=cfg.revive and cfg.item_id==9 and self.living_target and c.mp>b.mp
+                if c.hp<=b.hp and not miracle_mp then fail('no_target_healing') end
                 if cfg.revive and not self.living_target and (not down(b) or down(c)) then fail('revival_not_observed') end
                 if self.living_target and (down(b) or down(c)) then fail('unexpected_party_change') end
             elseif c.hp~=b.hp or c.status~=b.status then fail('wrong_character_healed') end
@@ -533,6 +572,9 @@ function M.new(ctx,options)
         local a,b=after.party[index+1],before.party[index+1]
         if cfg.mode=='mp' then return a.mp>b.mp end
         if cfg.mode=='cure' then return a.status%2==0 end
+        -- 06.12. [Serie ab 58, alle 10 Laeufe gestoppt]: Heilsirup zum MP-Auffuellen trifft Ziele mit vollen KP;
+        -- dort steigen nur die MP. Weniger Heilsirup im Beutel bleibt Pflicht (erste Zeile).
+        if cfg.revive and cfg.item_id==9 then return a.hp>b.hp or a.mp>b.mp end
         return a.hp>b.hp
     end
     function self.run()

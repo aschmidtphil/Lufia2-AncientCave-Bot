@@ -76,6 +76,16 @@ local CFG={
     CHECKPOINT_PREFIX=((os and os.getenv and os.getenv('USERPROFILE')) or '.')
         ..'\\Desktop\\BizHawk\\SNES\\State\\Lufia (Germany).'..((os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and 'TestEtage' or 'Etage'),
     CHECKPOINT_FLOORS=(os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1') and {2,3,4,5,6,7,8,9,10} or {40,50,60,70,80,90,100},
+    -- 02.12. [Nutzer]: "Spielstand auf 70 laden und versuchen, bis 99 zu kommen" - jeder Lauf startet vom
+    -- Speicherstand dieser Etage (Umgebungsvariable LUFIA_START_ETAGE, z. B. 70). nil = normal ab Etage 1.
+    CHECKPOINT_START=(os and os.getenv and tonumber(os.getenv('LUFIA_START_ETAGE') or '')) or nil,
+    -- 05.12. [Nutzer]: "den F1-Slot laden (2 Todeswaffen) und bis Etage 99 kommen" - jeder Lauf laedt diesen
+    -- BizHawk-Schnellspeicher (Umgebungsvariable LUFIA_START_SLOT, 1-9). Muss in der Hoehle auf einer Etage stehen.
+    START_SLOT=(os and os.getenv and tonumber(os.getenv('LUFIA_START_SLOT') or '')) or nil,
+    -- 06.12. [Nutzer]: beliebige Speicherstand-Datei (Einstellungen: Endkampf-Speicherstand Etage 98/99, neuester).
+    START_FILE=(os and os.getenv and os.getenv('LUFIA_START_DATEI')~='' and os.getenv('LUFIA_START_DATEI')) or nil,
+    -- 05.12. Serienlaenge (RL_Datensammlung_starten.bat setzt LUFIA_EPISODES) - nur Anzeige im Monitor.
+    SERIES_TOTAL=(os and os.getenv and tonumber(os.getenv('LUFIA_EPISODES') or '')) or 0,
     -- 29.11. Testmodus: schon der erste Lauf nutzt einen vorhandenen Test-Stand.
     CHECKPOINT_TEST=(os and os.getenv and os.getenv('LUFIA_SPEICHER_TEST')=='1'),
 }
@@ -311,6 +321,19 @@ local function deepest_checkpoint()
     end
     return best
 end
+-- 02.12. Bestimmter Speicherstand (CFG.CHECKPOINT_START) oder nil.
+local function fixed_checkpoint(fl)
+    local path=CFG.CHECKPOINT_PREFIX..fl..'.State'
+    local st=open_file(path,'rb')
+    local meta=st and open_file(path..'.txt','r')
+    if st then st:close() end
+    if not meta then return nil end
+    local m={}
+    for line in meta:lines() do local k,v=line:match('^([%w_]+)=(.*)$');if k then m[k]=v end end
+    meta:close()
+    local raw=tonumber(m.floor_raw)
+    return raw and {floor=fl,floor_raw=raw,path=path} or nil
+end
 -- Vom Speicherstand starten: laden, Zufallspause, auf voll geladene Etage warten.
 local function enter_checkpoint(ep,cp)
     local ok=pcall(savestate.load,cp.path)
@@ -326,6 +349,40 @@ local function enter_checkpoint(ep,cp)
         idle(1)
     end
     return false,'speicherstand_etage_nicht_erkannt'
+end
+
+-- 05.12. Vom Schnellspeicher-Slot starten (CFG.START_SLOT): laden, Zufallspause, auf voll geladene Etage warten.
+local function enter_slot(ep,slot)
+    local ok,loaded=pcall(savestate.loadslot,slot)
+    idle(2)
+    if not ok or loaded==false then return false,'slot_'..slot..'_nicht_ladbar' end
+    local p0=math.random(CFG.START_PAUSE[1],CFG.START_PAUSE[2])
+    idle(p0,'Episode '..ep..': Slot F'..slot..', Pause '..p0)
+    for _=1,CFG.ENTER_WAIT_FRAMES do
+        if r(0x1E696)>=CFG.FLOOR1_RAW and floor_ready() then
+            return true,{steps=0,pauses={p0},start_map=word(0x05AC),map=word(0x05AC),floor_raw=r(0x1E696),
+                transition=false,on_foot=false,source='slot'..slot,generation=nil}
+        end
+        idle(1)
+    end
+    return false,'slot_'..slot..'_keine_etage'
+end
+
+-- 06.12. Von einer Speicherstand-Datei starten (CFG.START_FILE): laden, Zufallspause, auf voll geladene Etage warten.
+local function enter_file(ep,path)
+    local ok=pcall(savestate.load,path)
+    idle(2)
+    if not ok then return false,'datei_nicht_ladbar' end
+    local p0=math.random(CFG.START_PAUSE[1],CFG.START_PAUSE[2])
+    idle(p0,'Episode '..ep..': Datei '..tostring(path):match('[^\\/]+$')..', Pause '..p0)
+    for _=1,CFG.ENTER_WAIT_FRAMES do
+        if r(0x1E696)>=CFG.FLOOR1_RAW and floor_ready() then
+            return true,{steps=0,pauses={p0},start_map=word(0x05AC),map=word(0x05AC),floor_raw=r(0x1E696),
+                transition=false,on_foot=false,source='datei',generation=nil}
+        end
+        idle(1)
+    end
+    return false,'datei_keine_etage'
 end
 
 -- 28.11. Startstand eines Laufs (vergleichbar machen): Beutel, Ausruestung, Stufen, Kapsel.
@@ -388,10 +445,23 @@ local function main()
         chain=chain+1
         local ok,info,fatal,detail
         -- 28.11.: jeder zweite Lauf vom tiefsten Speicherstand (falls vorhanden).
-        local cp=CFG.CHECKPOINT_EVERY_OTHER and (ep%2==0 or CFG.CHECKPOINT_TEST) and deepest_checkpoint() or nil
-        if cp then
+        local cp=CFG.CHECKPOINT_START and fixed_checkpoint(CFG.CHECKPOINT_START)
+            or CFG.CHECKPOINT_EVERY_OTHER and (ep%2==0 or CFG.CHECKPOINT_TEST) and deepest_checkpoint() or nil
+        if CFG.START_FILE then
+            ok,info=enter_file(ep,CFG.START_FILE)
+            on_foot=false;chain=1
+            if not ok then fatal=true end
+        elseif CFG.START_SLOT then
+            ok,info=enter_slot(ep,CFG.START_SLOT)
+            on_foot=false;chain=1
+            if not ok then fatal=true end
+        elseif CFG.CHECKPOINT_START and not cp then
+            -- 06.12.: fest gewaehlter Speicherstand fehlt -> anhalten statt ab Etage 1 loszulaufen.
+            ok,info,fatal=false,'speicherstand_etage'..CFG.CHECKPOINT_START..'_fehlt',true
+        elseif cp then
             ok,info=enter_checkpoint(ep,cp)
             if ok then on_foot=false;chain=1
+            elseif CFG.CHECKPOINT_START then fatal=true
             else
                 log('Episode '..ep..': Speicherstand Etage '..cp.floor..' nicht nutzbar ('..tostring(info)..'), normaler Einstieg.')
                 ok,info,fatal,detail=enter_cave(ep,false)
@@ -411,7 +481,7 @@ local function main()
             log(string.format('Episode %d: Einstieg fehlgeschlagen (%s), Versuch %d/%d.',ep,tostring(info),faults,CFG.MAX_ENTRY_FAULTS))
             bridge.send({type='entry_fault',episode=ep,reason=info,info=detail})
             if fatal or faults>=CFG.MAX_ENTRY_FAULTS then
-                log('Episodenbetrieb beendet: Slot '..CFG.SLOT..' pruefen (Stand vor dem Hoehleneingang?).')
+                log('Episodenbetrieb beendet: '..(CFG.CHECKPOINT_START and not CFG.START_SLOT and ('Speicherstand Etage '..CFG.CHECKPOINT_START) or ('Slot '..(CFG.START_SLOT or CFG.SLOT)))..' pruefen ('..tostring(info)..').')
                 break
             end
             ep=ep-1
@@ -422,6 +492,7 @@ local function main()
             local where=info.on_foot and ' (zu Fuss)' or info.source=='endlos'
                 and (' (Endlos-Stand '..tostring(info.generation)..')')
                 or tostring(info.source):match('^etage') and (' (Speicherstand '..info.source..')')
+                or tostring(info.source):match('^slot') and (' (Schnellspeicher '..info.source..')')
                 or (' (Slot '..CFG.SLOT..')')
             log(string.format('Episode %d: Etage 1 erreicht nach %d Schritten; Layout %s (%d verschiedene bisher); Serie Lauf %d/%s%s.',
                 ep,info.steps,sig,count_true(layouts),chain,CFG.ENDLESS and 'endlos' or tostring(CFG.CHAIN_RUNS),where))
@@ -429,7 +500,7 @@ local function main()
             bridge.send({type='episode_start',episode=ep,layout=sig,entry=info,chain=chain,walk_back=last_walk,
                 start_state=start,frame=emu.framecount(),obs=observe()})
             last_walk=nil
-            local episode={id=ep,layout=sig,chain=chain}
+            local episode={id=ep,layout=sig,chain=chain,total=CFG.SERIES_TOTAL}   -- total: Serienlaenge fuer den Monitor
             local capsule_lines={}
             episode.on_event=function(kind,details,floor,frame)
                 -- 28.11. letzte Kapselbilanz je id:Klasse fuer die Laufzeile merken.
@@ -469,15 +540,38 @@ local function main()
             local row={sitzung=session,episode=ep,serie=chain,quelle=info.source,generation=info.generation,
                 etage=final.floor,grund=reason,start_beutel=start.inventory,start_gruppe=start.party,
                 start_kapsel=start.capsule,kapsel_bilanz=table.concat(caps,' | ')}
+            -- 05.12. [Nutzer]: letzte Etage erreicht, Endkampf-Speicherstand liegt vor.
+            -- 06.12. [Nutzer]: Serie laeuft danach weiter (Speicherstaende tragen Zeitstempel, nichts wird ueberschrieben).
+            local endetage=reason:find('Endetage erreicht',1,true)~=nil
+            if endetage then
+                row.status='endetage';append_stats(row)
+                log('Endetage erreicht: Speicherstand fuer den Endkampf angelegt, Serie laeuft weiter.')
+            end
+            -- 06.12. [Nutzer]: Endkampf-Uebung ab Etage 99 - eigenes Ergebnis, Serie laeuft (laedt den Stand neu).
+            if not endetage and reason:find('Endkampf:',1,true)==1 then
+                endetage=true
+                row.status='endkampf';append_stats(row)
+                log('Endkampf-Uebung beendet: '..reason)
+            end
+            if reason:find('Bosslogik fehlt noch',1,true) then
+                row.status='abgebrochen';append_stats(row)
+                log('Start auf Etage 99 ohne Bosslogik: Serie endet.')
+                break
+            end
             if reason=='Manuell gestoppt' then
                 row.status='abgebrochen';append_stats(row)
                 break
             end
+            if not endetage then
             -- 26.11.: Serie fortsetzen, wenn die Gruppe besiegt wurde (nicht bei Bot-Fehlern).
             local more=CFG.EPISODES<=0 or ep<CFG.EPISODES
             -- 28.11.: Ohne Niederlage (Bot-Fehler) wird neu geladen -> Fortschritt des Laufs verworfen.
             row.status='verworfen'
-            if wiped and chain<chain_limit and more then
+            -- 05.12.: Start vom Speicherstand/Slot -> naechster Lauf laedt ihn ohnehin; kein Rueckweg (und kein
+            -- Ueberschreiben des Endlos-Stands).
+            local fixed_start=CFG.START_FILE or CFG.START_SLOT or CFG.CHECKPOINT_START
+            if wiped and fixed_start then row.status='gezaehlt'
+            elseif wiped and chain<chain_limit and more then
                 local x0,y0,m0=r(0x06BA),r(0x06E2),word(0x05AC)
                 local okw,why=walk_back()
                 last_walk={ok=okw,reason=why,from=string.format('%04X:%d:%d',m0,x0,y0),
@@ -499,6 +593,7 @@ local function main()
                 bridge.send({type='chain_return',episode=ep,ok=okw,reason=why})
             elseif wiped and not more then row.status='gezaehlt' end
             append_stats(row)
+            end -- not endetage
         end
     end
     log(string.format('Episodenbetrieb Ende: %d Episode(n), %d verschiedene Etage-1-Layouts.',ep,count_true(layouts)))

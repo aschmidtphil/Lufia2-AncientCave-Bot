@@ -82,3 +82,38 @@ class HydraRockWearerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(LuaRuntime, 'lupa required')
+class AmbushGuardTests(RelativeEnemyPredictionTests):
+    """02.12. [Nutzer]: Gegner, die mit unserer naechsten Aktion ziehen, bekommen fuer den ersten Schritt ein Feld
+    mehr Abstand (Stufe 2/1); Stufe 0 bleibt unveraendert; Kloetze ausgenommen."""
+    def mover(self, timer, pattern=0x0B, wide=False, core=False):
+        return self.lua.table_from([self.lua.table_from(
+            {'x': 10, 'y': 10, 'slot': 8, 'dangerous': False, 'deadly': False, 'pattern': pattern,
+             'timer': timer, 'wide': wide, 'core': core})])
+
+    def test_enemy_about_to_move_needs_distance_three(self):
+        e = self.mover(1)
+        self.assertTrue(self.api.risk(12, 10, e, 2, False, 'Right'))    # Abstand 2, er zieht gleich
+        self.assertFalse(self.api.risk(13, 10, e, 2, False, 'Right'))   # Abstand 3
+        self.assertTrue(self.api.risk(11, 10, e, 1, False, 'Right'))    # Stufe 1: nicht direkt daneben
+        self.assertFalse(self.api.risk(12, 10, e, 1, False, 'Right'))
+        self.assertFalse(self.api.risk(12, 10, e, 0, False, 'Right'))   # Stufe 0: Rueckfall unveraendert
+
+    def test_standing_enemy_keeps_old_rule(self):
+        e = self.mover(2)
+        self.assertFalse(self.api.risk(12, 10, e, 2, False, 'Right'))
+        self.assertTrue(self.api.risk(11, 10, e, 2, False, 'Right'))
+
+    def test_only_first_step_and_cores_exempt(self):
+        self.assertFalse(self.api.risk(12, 10, self.mover(1), 2, False, None))
+        self.assertFalse(self.api.risk(12, 10, self.mover(1, core=True), 2, False, 'Right'))
+
+    def test_wide_enemy_counts_both_tiles_and_dasher_in_row(self):
+        self.assertTrue(self.api.risk(13, 10, self.mover(1, wide=True), 2, False, 'Right'))  # Abstand 2 zur rechten Haelfte
+        self.assertTrue(self.api.risk(13, 10, self.mover(1, pattern=0x15), 2, False, 'Down'))  # Glotzer in der Zeile
+
+    def test_toward_pattern_counts_as_mover_in_range(self):
+        e = self.mover(2, pattern=0x13)  # Madhorse: in Reichweite 3 auf uns zu
+        self.assertTrue(self.api.risk(12, 10, e, 2, False, 'Right'))

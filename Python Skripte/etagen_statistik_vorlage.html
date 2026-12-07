@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ahnenhöhle Etagenbilanz</title>
+<style>
+/* Layout: eine Spalte - Filter, Kennzahlen, drei Etagen-Diagramme auf gemeinsamer x-Achse, Lauftabelle */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --line: #e3e6ea; --grid: #eef0f3;
+  --text: #191b1f; --text-2: #5d636c; --muted: #b9bfc8;
+  --chest: #257de0; --fight: #f47230; --flee: #00b894; --reach: #9aa3ae;
+  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121417; --surface: #1a1d21; --line: #2c3036; --grid: #23272c;
+  --text: #eceef1; --text-2: #9aa1aa; --muted: #4a5059;
+  --chest: #338ced; --fight: #e76624; --flee: #00a888; --reach: #6d7682; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #121417; --surface: #1a1d21; --line: #2c3036; --grid: #23272c;
+  --text: #eceef1; --text-2: #9aa1aa; --muted: #4a5059;
+  --chest: #338ced; --fight: #e76624; --flee: #00a888; --reach: #6d7682; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); }
+main { max-width: 1100px; margin: 0 auto; padding-block: 24px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 20px; }
+h1 { font-size: 22px; margin: 0; text-wrap: balance; }
+.sub { color: var(--text-2); margin: 4px 0 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { font: inherit; border: 0; background: none; color: var(--text-2); padding: 6px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.seg button:focus-visible, label:focus-within { outline: 2px solid var(--chest); outline-offset: 2px; }
+label.chk { display: inline-flex; gap: 6px; align-items: center; color: var(--text-2); cursor: pointer; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.tile .k { color: var(--text-2); font-size: 12px; letter-spacing: .03em; text-transform: uppercase; }
+.tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 14px 8px; min-width: 0; }
+.panel h2 { font-size: 15px; margin: 0; }
+.panel p { margin: 2px 0 8px; color: var(--text-2); font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.chart { position: relative; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--text-2); font: 11px var(--font); font-variant-numeric: tabular-nums; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / .12);
+  min-width: 170px; z-index: 5; }
+.tip b { display: block; margin-bottom: 4px; }
+.tip div { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 13px; }
+th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-2); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--surface); }
+td:first-child, th:first-child, td.l, th.l { text-align: left; }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; border: 1px solid var(--line); color: var(--text-2); }
+.note { color: var(--text-2); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Ahnenhöhle Etagenbilanz</h1>
+    <p class="sub">Geöffnete Truhen und Kämpfe je Etage, gemittelt über die Läufe, die diese Etage erreicht haben.</p>
+  </header>
+
+  <div class="filters">
+    <div class="seg" role="group" aria-label="Läufe">
+      <button type="button" id="f-all" data-n="0" aria-pressed="true">Alle</button>
+      <button type="button" id="f-20" data-n="20" aria-pressed="false">Letzte 20</button>
+      <button type="button" id="f-10" data-n="10" aria-pressed="false">Letzte 10</button>
+      <button type="button" id="f-5" data-n="5" aria-pressed="false">Letzte 5</button>
+    </div>
+    <label class="chk">Messreihe <select id="label"><option value="">alle</option></select></label>
+    <label class="chk"><input type="checkbox" id="only1" checked> nur Läufe ab Etage 1</label>
+    <label class="chk"><input type="checkbox" id="min5"> nur Läufe ab Etage 5 Tiefe</label>
+  </div>
+
+  <section class="tiles" id="tiles"></section>
+
+  <section class="panel">
+    <h2>Truhen je Etage</h2>
+    <p>Ø geöffnete Truhen je Lauf · Strich: Ø vorhandene Truhen beim Betreten</p>
+    <div class="legend"><span><i style="background:var(--chest)"></i>geöffnet</span><span><i style="background:var(--muted);height:2px;vertical-align:3px"></i>vorhanden</span></div>
+    <div class="chart" id="c-chest"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Kämpfe je Etage</h2>
+    <p>Ø Kämpfe je Lauf, aufgeteilt in ausgekämpft und geflohen</p>
+    <div class="legend"><span><i style="background:var(--fight)"></i>gekämpft</span><span><i style="background:var(--flee)"></i>geflohen</span></div>
+    <div class="chart" id="c-fight"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Läufe, die die Etage erreicht haben</h2>
+    <p>Stichprobe je Etage · je weniger Läufe, desto unsicherer der Mittelwert darüber</p>
+    <div class="chart" id="c-reach"></div>
+  </section>
+
+  <section>
+    <h2 style="font-size:15px;margin:0 0 8px">Läufe</h2>
+    <div class="tablewrap"><table id="runs"></table></div>
+    <p class="note" id="foot"></p>
+  </section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script>
+const RUNS = /*__DATEN__*/[];
+const $ = s => document.querySelector(s);
+let lastN = 0;
+
+function selection() {
+  let r = RUNS.slice();
+  const lab = $('#label').value;
+  if (lab) r = r.filter(x => x.label === lab);
+  if ($('#only1').checked) r = r.filter(x => x.start === 1);
+  if ($('#min5').checked) r = r.filter(x => x.end >= 5);
+  if (lastN) r = r.slice(-lastN);
+  return r;
+}
+
+function aggregate(runs) {
+  const maxF = Math.max(1, ...runs.map(r => r.end));
+  const rows = [];
+  for (let f = 1; f <= maxF; f++) {
+    let n = 0, ch = 0, fi = 0, fl = 0, av = 0, an = 0;
+    for (const r of runs) {
+      if (r.start > f || r.end < f) continue;
+      n++;
+      const d = r.f[f];
+      if (!d) continue;
+      ch += d[0]; fi += d[1]; fl += d[2];
+      if (d[3] != null) { av += d[3]; an++; }
+    }
+    rows.push({ f, n, chest: n ? ch / n : 0, fight: n ? (fi - fl) / n : 0, flee: n ? fl / n : 0,
+      avail: an ? av / an : null, battles: n ? fi / n : 0 });
+  }
+  return rows;
+}
+
+const W = 1040, PADL = 34, PADR = 8;
+function xscale(rows) {
+  const bw = (W - PADL - PADR) / rows.length;
+  return { bw, x: i => PADL + i * bw };
+}
+function niceMax(v) { if (v <= 1) return 1; const s = [1, 2, 2.5, 5, 10]; const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of s) if (m * p >= v) return m * p; return 10 * p; }
+
+function axis(H, max, ticks) {
+  let g = '';
+  if ((max / ticks) % 1 && max % 5 === 0) ticks = 5;
+  for (let i = 0; i <= ticks; i++) {
+    const v = max * i / ticks, y = H - 18 - (H - 28) * v / max;
+    g += `<line x1="${PADL}" x2="${W - PADR}" y1="${y}" y2="${y}" stroke="var(--grid)" stroke-width="1"/>`;
+    g += `<text x="${PADL - 6}" y="${y + 4}" text-anchor="end">${Number.isInteger(v) ? v : v.toFixed(1)}</text>`;
+  }
+  return g;
+}
+function xlabels(rows, H, xs) {
+  let g = '';
+  const step = rows.length > 60 ? 10 : rows.length > 25 ? 5 : 1;
+  rows.forEach((r, i) => { if (r.f === 1 || r.f % step === 0)
+    g += `<text x="${xs.x(i) + xs.bw / 2}" y="${H - 4}" text-anchor="middle">${r.f}</text>`; });
+  return g;
+}
+function bar(x, y0, y1, w, color) {
+  const h = Math.max(0, y0 - y1); if (h <= 0) return '';
+  const r = Math.min(3, w / 2, h);
+  return `<path d="M${x},${y0} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + w - r} Q${x + w},${y1} ${x + w},${y1 + r} V${y0} Z" fill="${color}"/>`;
+}
+function hit(rows, H, xs, id) {
+  return rows.map((r, i) => `<rect x="${xs.x(i)}" y="0" width="${xs.bw}" height="${H - 18}" fill="transparent" data-i="${i}" data-c="${id}"/>`).join('');
+}
+
+function render() {
+  const runs = selection();
+  const rows = aggregate(runs);
+  const xs = xscale(rows);
+  const gap = Math.min(2, xs.bw * 0.2), bw = Math.max(1, xs.bw - gap);
+
+  // Truhen
+  { const H = 200, max = niceMax(Math.max(...rows.map(r => Math.max(r.chest, r.avail || 0)), 1)), y = v => H - 18 - (H - 28) * v / max;
+    let g = axis(H, max, 4);
+    rows.forEach((r, i) => {
+      g += bar(xs.x(i) + gap / 2, y(0), y(r.chest), bw, 'var(--chest)');
+      if (r.avail != null) g += `<line x1="${xs.x(i) + gap / 2}" x2="${xs.x(i) + gap / 2 + bw}" y1="${y(r.avail)}" y2="${y(r.avail)}" stroke="var(--text-2)" stroke-width="2" stroke-linecap="round"/>`;
+    });
+    $('#c-chest').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Truhen je Etage">${g}${xlabels(rows, H, xs)}${hit(rows, H, xs, 'c')}</svg>`; }
+
+  // Kaempfe (gestapelt)
+  { const H = 200, max = niceMax(Math.max(...rows.map(r => r.battles), 1)), y = v => H - 18 - (H - 28) * v / max;
+    let g = axis(H, max, 4);
+    rows.forEach((r, i) => {
+      const x = xs.x(i) + gap / 2;
+      g += bar(x, y(0), y(r.fight), bw, 'var(--fight)');
+      if (r.flee > 0) { const y0 = y(r.fight) - (r.fight > 0 ? 1.5 : 0); g += bar(x, y0, y0 - (y(0) - y(r.flee)), bw, 'var(--flee)'); }
+    });
+    $('#c-fight').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kämpfe je Etage">${g}${xlabels(rows, H, xs)}${hit(rows, H, xs, 'k')}</svg>`; }
+
+  // Reichweite
+  { const H = 120, max = niceMax(Math.max(...rows.map(r => r.n), 1)), y = v => H - 18 - (H - 28) * v / max;
+    let g = axis(H, max, 2);
+    rows.forEach((r, i) => { g += bar(xs.x(i) + gap / 2, y(0), y(r.n), bw, 'var(--reach)'); });
+    $('#c-reach').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Läufe je Etage">${g}${xlabels(rows, H, xs)}${hit(rows, H, xs, 'n')}</svg>`; }
+
+  // Kennzahlen
+  const tot = (k) => runs.reduce((s, r) => s + Object.values(r.f).reduce((a, d) => a + d[k], 0), 0);
+  const deep = runs.length ? Math.max(...runs.map(r => r.end)) : 0;
+  const nr = runs.length || 1;
+  const floors = runs.reduce((s, r) => s + (r.end - r.start + 1), 0) || 1;
+  $('#tiles').innerHTML = [
+    ['Läufe', runs.length],
+    ['Tiefste Etage', deep],
+    ['Ø Endetage', (runs.reduce((s, r) => s + r.end, 0) / nr).toFixed(1)],
+    ['Truhen je Etage', (tot(0) / floors).toFixed(2)],
+    ['Kämpfe je Etage', (tot(1) / floors).toFixed(2)],
+    ['davon geflohen', tot(1) ? Math.round(100 * tot(2) / tot(1)) + ' %' : '–'],
+  ].map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  // Tabelle
+  const head = '<tr><th class="l">Lauf</th><th>Start</th><th>Ende</th><th>Truhen</th><th>Kämpfe</th><th>geflohen</th><th>Truhen/Etage</th><th>Kämpfe/Etage</th><th class="l">Messreihe</th><th class="l">Ende durch</th></tr>';
+  const body = runs.slice().reverse().map(r => {
+    const v = Object.values(r.f), c = v.reduce((a, d) => a + d[0], 0), b = v.reduce((a, d) => a + d[1], 0), fl = v.reduce((a, d) => a + d[2], 0);
+    const n = r.end - r.start + 1;
+    return `<tr><td>${r.id}</td><td>${r.start}</td><td><b>${r.end}</b></td><td>${c}</td><td>${b}</td><td>${fl}</td><td>${(c / n).toFixed(1)}</td><td>${(b / n).toFixed(1)}</td><td class="l">${r.label}</td><td class="l"><span class="pill">${r.reason || '–'}</span></td></tr>`;
+  }).join('');
+  $('#runs').innerHTML = head + body;
+  $('#foot').textContent = `${RUNS.length} Läufe insgesamt in den Logs, ${runs.length} in der Auswahl. Mittelwerte je Etage nur über Läufe, die die Etage erreicht haben (Sterbe-Etage zählt mit).`;
+  window._rows = rows;
+}
+
+// Tooltip
+document.addEventListener('mousemove', ev => {
+  const t = ev.target, tip = $('#tip');
+  if (!(t instanceof SVGRectElement) || t.dataset.i == null) { tip.hidden = true; return; }
+  const r = window._rows[+t.dataset.i];
+  tip.innerHTML = `<b>Etage ${r.f}</b>
+    <div><span>Läufe hier</span><span>${r.n}</span></div>
+    <div><span>Ø Truhen geöffnet</span><span>${r.chest.toFixed(2)}</span></div>
+    <div><span>Ø Truhen vorhanden</span><span>${r.avail == null ? '–' : r.avail.toFixed(1)}</span></div>
+    <div><span>Ø Kämpfe</span><span>${r.battles.toFixed(2)}</span></div>
+    <div><span>Ø davon geflohen</span><span>${r.flee.toFixed(2)}</span></div>`;
+  tip.hidden = false;
+  const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.pageX + pad, y = ev.pageY + pad;
+  if (x + w > window.scrollX + innerWidth - 8) x = ev.pageX - w - pad;
+  if (y + h > window.scrollY + innerHeight - 8) y = ev.pageY - h - pad;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+});
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.seg button').forEach(o => o.setAttribute('aria-pressed', o === b));
+  lastN = +b.dataset.n; render();
+}));
+for (const l of [...new Set(RUNS.map(r => r.label))]) { const o = document.createElement('option'); o.value = o.textContent = l; $('#label').appendChild(o); }
+$('#label').addEventListener('change', render);
+$('#only1').addEventListener('change', render);
+$('#min5').addEventListener('change', render);
+render();
+</script>
+</body>
+</html>

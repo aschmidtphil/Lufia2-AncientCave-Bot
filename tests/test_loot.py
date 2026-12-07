@@ -87,11 +87,32 @@ class LootTests(unittest.TestCase):
         o.loot_floor = 60
         self.assertEqual(self.loot.value(o, self.core.reward(0x09), self.values), 140)  # Heilsirup bleibt
 
+    def test_magic_syrup_is_worth_at_most_a_fifth_of_miracle_later(self):
+        # 05.12. [Nutzer]: Zaubersirup (7) spaeter hoechstens 1/5 eines Heilsirups (9); anfangs voller Wert.
+        o = self.obs()
+        def at(item, floor):
+            o.loot_floor = floor
+            return self.loot.value(o, self.core.reward(item), self.values)
+        self.assertEqual(at(0x07, 20), 55)
+        self.assertAlmostEqual(at(0x07, 60), 28)
+        self.assertLessEqual(at(0x07, 60), at(0x09, 60) / 5)
+        self.assertLess(at(0x06, 60), at(0x07, 60))
+
+    def test_recommended_mid_game_weapon_loses_priority_deep(self):
+        # 05.12. Serie 5 Lauf 9 Etage 85: Kristallstab (0x084) als Prioritaet -> 4 Kaempfe, nie geholt.
+        o = self.obs()
+        o.loot_floor = 30
+        self.assertEqual(self.loot.priority_item(o, self.core.reward(0x084), self.values), 150)
+        o.loot_floor = 84
+        self.assertIsNone(self.loot.priority_item(o, self.core.reward(0x084), self.values))
+        self.assertEqual(self.loot.priority_item(o, self.core.reward(0x02C), self.values), 1000)  # Fluchheiler bleibt
+
     def test_first_attack_spell_gets_bonus(self):
         # 30.11. [Video-Tafel 1-10]: "offensive spell (for cores)".
         o = self.obs()
         v = self.loot.value(o, self.core.reward(0x8003), self.values)  # Funke, niemand kennt einen Angriffszauber
-        self.assertEqual(v, self.values.unknown_spell + self.values.first_attack_spell_bonus)
+        # 01.12.: Funke nach Staerke (35) + Bonus fuer den ersten Angriffszauber
+        self.assertEqual(v, self.values.spells[0x03] + self.values.first_attack_spell_bonus)
 
     def test_known_spell_has_reduced_value(self):
         self.b[0xBAD+0x96] = 0x1D
@@ -582,28 +603,28 @@ class EarlyPhaseAndPickupTests(unittest.TestCase):
         self.assertGreaterEqual(self.loot.value(o, c, self.values), 250)
         self.assertTrue(self.loot.wanted_late(o, c, self.values))
 
-    def test_checklist_dekar_heal_revive_and_capsule_form_4(self):
-        # 28.11. Nutzer: Dekarschwert, Heil- und Belebezauber, aktives Kapselmonster Stufe 4.
+    def test_checklist_go_mode_sheet(self):
+        # 03.12. Nutzer + Go-Modus-Blatt: Dekarschwert + 2 weitere Teile (je Rolle einmal) + Todeswaffe.
+        # Kapselstufe, Heil- und Belebezauber zaehlen nicht mehr.
         o = self.lua.eval("""function()
-            return {inventory={},capsule={valid=true,form=3},
-                party={{id=0,spells={0x1B,0x1D},equipment={{id=0x054}}}}} end""")()
+            return {inventory={},capsule={valid=true,form=1},
+                party={{id=0,spells={},equipment={{id=0x054}}}}} end""")()
         done, st = self.loot.checklist(o, self.values)
         self.assertFalse(done)
-        self.assertEqual(dict(st.items()), {'dekarschwert': True, 'heilzauber': True,
-                                            'belebezauber': True, 'kapsel': False, 'todeswaffe': False,
-                                            'finisher': False})
-        self.assertFalse(self.loot.collection_ready(o, self.values))
-        o.capsule.form = 4
-        # 29.11.: eine beliebige Todeswaffe (hier Todesrute im Beutel) und 2 Finisher (Krebsstein +
-        # Zauber Abaddon 0x20) vervollstaendigen die Liste; ein Finisher allein reicht nicht.
-        o.inventory[0x07D] = 1
-        o.inventory[0x16E] = 1
+        self.assertEqual(dict(st.items()), {'dekarschwert': True, 'todeswaffe': False, 'finisher': False})
+        o.inventory[0x07D] = 1                  # Todesrute (Weg)
+        o.inventory[0x16E] = 1                  # Krebsstein (Guy)
+        o.inventory[0x174] = 1                  # Hydrastein: gleiche Rolle -> zaehlt nicht doppelt
         self.assertFalse(self.loot.checklist(o, self.values)[0])
-        o.party[1].spells = self.lua.table_from([0x1B, 0x1D, 0x20])
+        o.inventory[0x05B] = 1                  # Feuersaebel: Maxim 3x
         self.assertTrue(self.loot.checklist(o, self.values)[0])
         self.assertTrue(self.loot.collection_ready(o, self.values))
-        o.party[1].spells = self.lua.table_from([0x19, 0x1D])   # nur Strong zaehlt nicht
-        self.assertFalse(self.loot.checklist(o, self.values)[0])
+        o.inventory[0x05B] = 0
+        o.party[1].spells = self.lua.table_from([0x14])   # Furie (Trick) zaehlt als Teil
+        self.assertTrue(self.loot.checklist(o, self.values)[0])
+        o.party[1].spells = self.lua.table_from([])
+        o.inventory[0x02C] = 1                  # Fluchheiler + Todesrute = entfluchte Rute (Artea)
+        self.assertTrue(self.loot.checklist(o, self.values)[0])
 
     def test_tour_takes_near_chest_first_when_both_are_visited(self):
         # 28.11. Rundtour: beide Truhen sind zulaessig -> 5 + 40 = 45 statt 30 + 40 = 70 Schritte.
